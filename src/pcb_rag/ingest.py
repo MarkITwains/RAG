@@ -496,7 +496,7 @@ def _try_mojibake_repair(text: str) -> Optional[Tuple[str, str, float]]:
     return best[1], best[2], best[0]
 
 
-def _clean_ocr_garbage(text: str) -> str:
+def _clean_ocr_garbage(text: str, *, preserve_spacing: bool = False) -> str:
     """清理OCR乱码字符"""
     if not text:
         return ""
@@ -521,8 +521,9 @@ def _clean_ocr_garbage(text: str) -> str:
     
     text = ''.join(cleaned_chars)
     
-    # 4. 清理多余空白
-    text = re.sub(r'[ \t]+', ' ', text)
+    # 4. 清理多余空白（preserve_spacing=True 时保留列对齐空格/制表符，供后续表格转 Markdown 使用）
+    if not preserve_spacing:
+        text = re.sub(r'[ \t]+', ' ', text)
     text = re.sub(r'\n{3,}', '\n\n', text)
     
     return text.strip()
@@ -574,11 +575,17 @@ def _flatten_aligned_blocks_to_paragraphs(text: str) -> str:
     out: list[str] = []
     run: list[str] = []
 
+    _md_sep_re = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
+
     def _flush_run():
         nonlocal run
         if not run:
             return
-        if len(run) >= min_run:
+        # 标准 Markdown 表格（含 | --- | 分隔行）必须保持行连续，
+        # 否则会破坏 pcb_facts.table_context / link_continued_tables 对表头与分隔行的识别。
+        if any(_md_sep_re.match(r) for r in run):
+            out.extend([r.rstrip() for r in run])
+        elif len(run) >= min_run:
             # 每行作为独立段落：行 + 空行
             for r in run:
                 out.append(r.rstrip())
@@ -2084,12 +2091,16 @@ _EDA_ALIASES: list[tuple[str, str]] = [
     ("kicad", "kicad"),
     ("altium", "altium"),
     ("altiumdesigner", "altium"),
-    ("ad", "altium"),
     ("allegro", "allegro"),
+    ("cadence", "allegro"),
+    ("candence", "allegro"),  # 常见书名拼写变体（如 Candence 高速电路板设计）
     ("orcad", "orcad"),
     ("pads", "pads"),
     ("eagle", "eagle"),
 ]
+
+# 仅在独立词边界匹配 AD / AD17 / AD20 等简写，避免 "cadence" 等词因包含 "ad" 被误判为 altium
+_AD_EDA_RE = re.compile(r"(?<![a-z0-9])ad(?:\d{1,2})?(?![a-z0-9])", re.IGNORECASE)
 
 
 def _infer_source_type(rel_posix: str) -> str:
@@ -2215,6 +2226,8 @@ def _infer_metadata(file_path: str) -> dict:
         if needle in text:
             md["eda"] = eda
             break
+    if "eda" not in md and _AD_EDA_RE.search(p.stem):
+        md["eda"] = "altium"
 
     # layers (e.g. 4层 / 4-layer / 4 layers / 4L)
     # 注意：不能依赖 \b —— \w 含中文，"4层板"/"4层PCB" 中 "层" 之后不存在词边界
@@ -2725,11 +2738,28 @@ def _normalize_text_for_embed(text: str) -> str:
     t = t.replace("\r\n", "\n").replace("\r", "\n")
     t = t.replace("\x00", "")
     
-    # 2. OCR乱码清理（如果启用）
+    # 2. OCR乱码清理（如果启用；此处先保留列对齐空白，避免破坏表格识别）
     if CLEAN_OCR_GARBAGE:
-        t = _clean_ocr_garbage(t)
+        t = _clean_ocr_garbage(t, preserve_spacing=True)
 
-    # 2.1 结构化文本展平（表格/参数行 -> 每行一个自然段）
+    # 2.0 修复 OCR 损坏的章节号（如 "6，1铜箔"、"6 · 2 E玻纤布" -> "6.1 铜箔"）
+    try:
+        from pcb_rag.preprocess_docs import normalize_ocr_section_numbers
+
+        t = normalize_ocr_section_numbers(t)
+    except Exception:
+        pass
+
+    # 2.05 在折叠连续空格/制表符之前把对齐文本表转为标准 Markdown 表格（已幂等）
+    try:
+        from pcb_rag import multimodal as _multimodal
+
+        if _multimodal.TABLE_MARKDOWN_ENABLED:
+            t = _multimodal.text_tables_to_markdown(t)
+    except Exception:
+        pass
+
+    # 2.1 结构化文本展平（非标准 Markdown 表格的对齐参数行 -> 每行一个自然段）
     if env_bool("STRUCTURED_FLATTEN", True):
         try:
             t = _flatten_aligned_blocks_to_paragraphs(t)

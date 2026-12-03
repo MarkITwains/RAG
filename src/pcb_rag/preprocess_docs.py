@@ -364,6 +364,39 @@ def clean_garbage_chars(text: str) -> str:
 
 # ================== 结构识别与标注 ==================
 
+# OCR 章节号标点修复（如 "6，1铜箔"、"6 · 2 E玻纤布"、"4 · 3．2层压板" -> "6.1 铜箔"）
+_OCR_SECTION_LINE_RE = re.compile(
+    r"^([ \t]*)([1-9]\d?)((?:\s*[·•，,．。.]\s*\d{1,2}){1,3})([ \t]*)([^\s\d·•，,．。.].*)$",
+    re.MULTILINE,
+)
+_UNIT_PREFIX_RE = re.compile(
+    r"^(?:mm|cm|um|μm|µm|nm|mil|oz|%|℃|°c|mpa|gpa|n/mm|n/m|kv|v|ma|a|mhz|ghz|khz|ps|ns|ms|s|min|h|g|kg|ohm|ω)(?:\b|[^a-zA-Z])",
+    re.IGNORECASE,
+)
+
+
+def normalize_ocr_section_numbers(text: str) -> str:
+    """将 OCR 损坏的章节编号（如 '6，1铜箔'、'6 · 2 E玻纤布'）规范为标准点号格式。
+
+    跳过行首数值+计量单位（如 '1.5 mm'、'3,5 mm'）与 Markdown 表格行，避免误改技术参数。
+    """
+    if not text:
+        return ""
+
+    def _replace(match: re.Match) -> str:
+        indent, lead, rest, sep_ws, tail = match.groups()
+        if "|" in tail or _UNIT_PREFIX_RE.match(tail):
+            return match.group(0)
+        has_bad_sep = any(ch in rest for ch in "·•，,．。 ")
+        missing_space = sep_ws == "" and bool(re.match(r"[\u4e00-\u9fffA-Za-z]", tail))
+        if not has_bad_sep and not missing_space:
+            return match.group(0)
+        normalized_rest = re.sub(r"\s*[·•，,．。.]\s*", ".", rest)
+        return f"{indent}{lead}{normalized_rest} {tail}"
+
+    return _OCR_SECTION_LINE_RE.sub(_replace, text)
+
+
 # GB/T标准文档章节模式
 SECTION_PATTERNS = [
     # 主章节：1 范围、2 术语、3 要求 等

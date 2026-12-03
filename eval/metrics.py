@@ -263,6 +263,40 @@ def context_recall(ground_truth: str, contexts: Sequence[str], llm) -> Optional[
 
 
 # ---------------------------------------------------------------------------
+# 5. 拒答识别与拒答准确率（库外负样本 / 不可回答问题）
+# ---------------------------------------------------------------------------
+_REFUSAL_PATTERNS = (
+    "无法回答",
+    "未找到相关",
+    "没有相关信息",
+    "未提及",
+    "资料不足",
+    "文档中未包含",
+    "文档中没有",
+    "无法确定",
+    "cannot answer",
+    "not mentioned",
+    "insufficient information",
+)
+
+
+def is_refusal_answer(answer: str) -> bool:
+    """判断回答是否明确表达了“依据文档无法回答/拒答”。"""
+    low = (answer or "").strip().lower()
+    if not low:
+        return True
+    return any(p in low for p in _REFUSAL_PATTERNS)
+
+
+def refusal_accuracy(answer: str, *, unanswerable: bool) -> float:
+    """评估拒答行为：不可回答样本应拒答（1.0），可回答样本不应误拒答（1.0）。"""
+    refused = is_refusal_answer(answer)
+    if unanswerable:
+        return 1.0 if refused else 0.0
+    return 0.0 if refused else 1.0
+
+
+# ---------------------------------------------------------------------------
 # 批量入口
 # ---------------------------------------------------------------------------
 def evaluate_case(

@@ -306,7 +306,7 @@ class RetrievalPipeline:
             state = dict(self.state)
         control.revision = state.get("revision", "legacy")
         cfg = self.config
-        clean, business_filters = q._extract_query_filters(user_query, include_acl=False)
+        clean, business_filters, soft_hints = q.extract_query_filters_and_hints(user_query, include_acl=False)
         filters = merge_filters(business_filters, build_acl_filters(current_principal()))
         if fallback:
             business_filters = None
@@ -539,6 +539,8 @@ class RetrievalPipeline:
         if not candidates and business_filters and not fallback:
             control.degraded.append("business_filter_relaxed")
             return self._retrieve(user_query, top_k, score_threshold, control, fallback=True)
+        if soft_hints and candidates:
+            candidates = q.apply_metadata_soft_boost(candidates, soft_hints)
         rerank = state.get("rerank") if cfg.rerank_enabled else None
         if candidates and cfg.colbert and state.get("colbert_reranker") is not None:
             try:

@@ -247,6 +247,11 @@ LEXICAL_METADATA_KEYS: list[str] = [
     "layer_count",
     "copper_oz",
     "effective_date",
+    # 父块与邻接块锚点：供 sources.expand_sources 对 BM25 命中做父块与上下文扩展
+    "parent_id",
+    "prev_id",
+    "next_id",
+    "chunk_index",
 ]
 
 # 权限与版本字段：词法路必须带上。缺了权限字段，node_allowed 会把块当成
@@ -688,7 +693,7 @@ class TransformersRerank(BaseNodePostprocessor):
         query_and_nodes = [
             (
                 query_bundle.query_str,
-                node.node.get_content(metadata_mode=MetadataMode.EMBED),
+                node.node.get_content(metadata_mode=MetadataMode.NONE),
             )
             for node in nodes
         ]
@@ -911,7 +916,7 @@ class Qwen3Reranker(BaseNodePostprocessor):
         pairs = [
             (
                 query_bundle.query_str,
-                node.node.get_content(metadata_mode=MetadataMode.EMBED),
+                node.node.get_content(metadata_mode=MetadataMode.NONE),
             )
             for node in nodes
         ]
@@ -1895,9 +1900,9 @@ def build_context_with_sources(retrieved_docs: list, max_docs: int = None, max_c
     for i, doc in enumerate(retrieved_docs[:max_docs]):
         node = doc.node if hasattr(doc, 'node') else doc
 
-        # 获取文档内容
+        # 获取文档内容（MetadataMode.NONE 避免旧库未设 excluded_embed_metadata_keys 时把元数据拼进上下文）
         if hasattr(node, 'get_content'):
-            text = node.get_content(metadata_mode=MetadataMode.EMBED)
+            text = node.get_content(metadata_mode=MetadataMode.NONE)
         else:
             text = str(node)
         
@@ -3132,7 +3137,7 @@ class MultiPathRetriever:
             print(f"[MultiPath] ColBERT 重排 {len(candidates)} 个候选...")
             try:
                 rerank_input = [
-                    (nid, node.node.get_content(metadata_mode=MetadataMode.EMBED))
+                    (nid, node.node.get_content(metadata_mode=MetadataMode.NONE))
                     for nid, node, _ in candidates
                 ]
                 reranked = self.colbert_reranker.rerank(query, rerank_input)
@@ -3538,9 +3543,17 @@ def _init_jieba():
         return False
 
 
+_STANDARD_CODE_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9])(GB/T|GB|GBT|SJ/T|SJT|SJ|IPC|ISO|IEC|MIL|UL|ASTM)"
+    r"\s*[-–—一]?\s*(\d+(?:\.\d+)?)([A-Za-z](?![A-Za-z]))?(?:\s*[-–—一:]\s*(\d{4}))?",
+    re.IGNORECASE,
+)
+
+
 def _tokenize(text: str) -> list[str]:
     """面向 PCB 领域的改进分词：
 
+    - 标准号归一化：统一 ``GB/T 4588.4—2017`` / ``GBT4588.4-2017`` / ``IPC-6012E`` 等变体
     - 英文/数字/符号：保留连续串（如 `annular ring`, `IPC-6012`, `50ohm`, `diff_pair`）
     - 中文：优先使用 jieba 分词（比纯 bigram 准确度大幅提升）
     - 回退到 bigram + 单字（无 jieba 时）
@@ -3557,6 +3570,20 @@ def _tokenize(text: str) -> list[str]:
     tokens: list[str] = []
     raw_tokens: list[str] = []  # 保存原始 token
     en_bigrams: list[str] = []
+
+    # 标准号归一化词元（解决 GB/T 与 GBT、空格、全角破折号 —/一 与 - 不一致导致的漏召）
+    for m in _STANDARD_CODE_TOKEN_RE.finditer(text):
+        prefix = m.group(1).lower().replace("/", "")
+        num = m.group(2)
+        rev = (m.group(3) or "").lower()
+        year = m.group(4)
+        base_code = f"{prefix}{num}"
+        tokens.append(base_code)
+        tokens.append(num)
+        if rev:
+            tokens.append(f"{base_code}{rev}")
+        if year:
+            tokens.append(f"{base_code}{rev}-{year}")
     # 英文 bigram 只拼真正相邻的两个词：中间隔着中文或标点就断开。
     # 早先先筛出全部英文再两两拼接，「IPC-6012 规定焊盘 annular ring」会造出 ipc-6012_annular。
     # 英文停用词视为透明（"via in pad" 仍产出 via_pad），与旧行为一致。
@@ -3649,25 +3676,27 @@ def _tokenize(text: str) -> list[str]:
 
 
 
-def _extract_query_filters(
+def extract_query_filters_and_hints(
     user_query: str, *, include_acl: bool = True
-) -> tuple[str, Optional[MetadataFilters]]:
-    """从用户输入里提取过滤条件，并返回 (clean_query, filters)。
+) -> tuple[str, Optional[MetadataFilters], dict[str, object]]:
+    """区分「显式硬过滤」与「口语软提示」，避免口语实体在稀疏元数据上误伤召回。
 
     ``include_acl=False`` 用于调用方单独跟踪业务过滤与权限过滤。
 
-    支持：
-    - key=value / key:value（vendor/eda/layers/oz/source_type/effective_date）
-    - 口语："JLCPCB + 4层 + 1oz" / "4-layer" / "kicad"
+    规则：
+    - 显式键值（``vendor=JLCPCB``、``eda:altium``、``layers=4`` 等）→ 始终作为硬过滤 ``MetadataFilters``
+    - 口语提及（"Allegro"、"Altium"、"4层"、"1oz"、"嘉立创"）→ 默认放入 ``soft_hints`` 做软加权；
+      仅当 ``QUERY_COLLOQUIAL_HARD_FILTER=1`` 时才升级为硬过滤
     """
 
     raw = (user_query or "").strip()
     if not raw:
-        return user_query, None
+        return user_query, None, {}
 
-    extracted: dict[str, object] = {}
+    hard_extracted: dict[str, object] = {}
+    soft_hints: dict[str, object] = {}
 
-    # 显式键值优先
+    # 1) 显式键值 → 硬过滤
     for m in re.finditer(
         r"\b(vendor|eda|layers|layer|oz|source_type|effective_date)\s*[:=]\s*([^\s;，,]+)",
         raw,
@@ -3677,29 +3706,37 @@ def _extract_query_filters(
         v = m.group(2)
         if k in {"layers", "layer"}:
             try:
-                extracted["layer_count"] = int(re.sub(r"\D+", "", v) or "0")
+                hard_extracted["layer_count"] = int(re.sub(r"\D+", "", v) or "0")
             except Exception:
                 pass
         elif k == "oz":
             try:
-                extracted["copper_oz"] = float(re.sub(r"[^0-9.]+", "", v) or "0")
+                hard_extracted["copper_oz"] = float(re.sub(r"[^0-9.]+", "", v) or "0")
             except Exception:
                 pass
         else:
-            extracted[k] = v
+            hard_extracted[k] = v
 
-    # vendor/eda 的口语匹配
+    # 2) 口语匹配 → 默认软加权提示（避免自然语言提问把未标注该字段的标准/教材全部滤掉）
     low = raw.lower()
+    colloquial_hard = env_bool("QUERY_COLLOQUIAL_HARD_FILTER", False)
+    target_bucket = hard_extracted if colloquial_hard else soft_hints
+
     if "jlcpcb" in low or "嘉立创" in raw:
-        extracted.setdefault("vendor", "JLCPCB")
+        target_bucket.setdefault("vendor", "JLCPCB")
     if "pcbway" in low:
-        extracted.setdefault("vendor", "PCBWay")
+        target_bucket.setdefault("vendor", "PCBWay")
+
+    eda_hits: list[str] = []
     if "kicad" in low:
-        extracted.setdefault("eda", "kicad")
-    if "altium" in low or re.search(r"\bad\b", low):
-        extracted.setdefault("eda", "altium")
-    if "allegro" in low:
-        extracted.setdefault("eda", "allegro")
+        eda_hits.append("kicad")
+    if "altium" in low or re.search(r"(?<![a-z0-9])ad(?:\d{1,2})?(?![a-z0-9])", low):
+        eda_hits.append("altium")
+    if "allegro" in low or "cadence" in low:
+        eda_hits.append("allegro")
+    # 对比类提问（如 "Altium 和 Allegro 区别"）同时提及多个 EDA 时不做单一偏置
+    if len(eda_hits) == 1:
+        target_bucket.setdefault("eda", eda_hits[0])
 
     # layers: 4层 / 4-layer / 4 layers / 4L
     # 注意：不能依赖 \b —— Python 中 \w 含中文，"4层PCB" 里 "层" 与 "P" 之间不存在词边界
@@ -3708,7 +3745,7 @@ def _extract_query_filters(
         m = re.search(r"(?<!\d)(\d{1,2})(?!\d)\s*l(?![a-z0-9])", low)
     if m:
         try:
-            extracted.setdefault("layer_count", int(m.group(1)))
+            target_bucket.setdefault("layer_count", int(m.group(1)))
         except Exception:
             pass
 
@@ -3716,20 +3753,13 @@ def _extract_query_filters(
     m = re.search(r"(?<!\d)(\d+(?:\.\d+)?)\s*oz\b", low)
     if m:
         try:
-            extracted.setdefault("copper_oz", float(m.group(1)))
+            target_bucket.setdefault("copper_oz", float(m.group(1)))
         except Exception:
             pass
 
-    if not extracted:
-        return user_query, build_acl_filters(current_principal()) if include_acl else None
-
-    filters: list[MetadataFilter] = []
-    for k, v in extracted.items():
-        if k in {"layers", "layer"}:
-            k = "layer_count"
-        if k == "oz":
-            k = "copper_oz"
-        filters.append(MetadataFilter(key=str(k), value=v, operator=FilterOperator.EQ))
+    # 显式键值已覆盖的维度不再重复放进 soft_hints
+    for k in hard_extracted:
+        soft_hints.pop(k, None)
 
     clean = re.sub(
         r"\b(vendor|eda|layers|layer|oz|source_type|effective_date)\s*[:=]\s*([^\s;，,]+)",
@@ -3737,11 +3767,77 @@ def _extract_query_filters(
         raw,
         flags=re.I,
     )
-    clean = re.sub(r"\s+", " ", clean).strip()
+    clean = re.sub(r"\s+", " ", clean).strip() or user_query
+
+    if not hard_extracted:
+        acl_only = build_acl_filters(current_principal()) if include_acl else None
+        return clean, acl_only, soft_hints
+
+    filters: list[MetadataFilter] = []
+    for k, v in hard_extracted.items():
+        if k in {"layers", "layer"}:
+            k = "layer_count"
+        if k == "oz":
+            k = "copper_oz"
+        filters.append(MetadataFilter(key=str(k), value=v, operator=FilterOperator.EQ))
+
     base_filters = MetadataFilters(filters=filters, condition=FilterCondition.AND)
     if not include_acl:
-        return clean or user_query, base_filters
-    return clean or user_query, merge_filters(base_filters, build_acl_filters(current_principal()))
+        return clean, base_filters, soft_hints
+    return clean, merge_filters(base_filters, build_acl_filters(current_principal())), soft_hints
+
+
+def apply_metadata_soft_boost(
+    nodes: list[Any],
+    soft_hints: dict[str, object],
+    *,
+    boost_factor: float = 0.15,
+) -> list[Any]:
+    """根据口语提取的元数据软提示，对命中的候选节点做温和加权，不剔除其他文档。"""
+    if not nodes or not soft_hints or boost_factor <= 0:
+        return list(nodes)
+
+    total = len(soft_hints)
+    scored: list[tuple[float, int, Any]] = []
+    for idx, item in enumerate(nodes):
+        node = getattr(item, "node", item)
+        md = getattr(node, "metadata", None) or {}
+        source_low = str(md.get("source_path") or "").lower()
+        hits = 0
+        for key, expected in soft_hints.items():
+            actual = md.get(key)
+            if actual is not None and str(actual).strip().lower() == str(expected).strip().lower():
+                hits += 1
+            elif key == "eda" and expected == "allegro" and ("allegro" in source_low or "cadence" in source_low):
+                hits += 1
+            elif key == "eda" and expected == "altium" and "altium" in source_low:
+                hits += 1
+            elif key == "vendor" and str(expected).lower() in source_low:
+                hits += 1
+        base_score = float(getattr(item, "score", 0.0) or 0.0)
+        if hits > 0 and base_score > 0:
+            new_score = base_score * (1.0 + boost_factor * (hits / total))
+            if isinstance(item, NodeWithScore):
+                boosted = NodeWithScore(node=item.node, score=new_score)
+            else:
+                import copy as _copy
+
+                boosted = _copy.copy(item)
+                boosted.score = new_score
+            scored.append((new_score, idx, boosted))
+        else:
+            scored.append((base_score, idx, item))
+
+    scored.sort(key=lambda entry: (-entry[0], entry[1]))
+    return [entry[2] for entry in scored]
+
+
+def _extract_query_filters(
+    user_query: str, *, include_acl: bool = True
+) -> tuple[str, Optional[MetadataFilters]]:
+    """从用户输入里提取过滤条件，并返回 (clean_query, filters)。"""
+    clean, filters, _ = extract_query_filters_and_hints(user_query, include_acl=include_acl)
+    return clean, filters
 
 
 @dataclass

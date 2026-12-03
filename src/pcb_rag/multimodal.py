@@ -151,6 +151,16 @@ def _to_markdown_table(rows: Sequence[Sequence[str]]) -> str:
     return "\n".join(lines)
 
 
+_MD_TABLE_SEP_RE = re.compile(r"^\s*\|?(?:\s*:?-{2,}:?\s*\|)+\s*:?-{2,}:?\s*\|?\s*$")
+
+
+def _is_markdown_table_block_start(lines: Sequence[str], index: int) -> bool:
+    """判断 index 行是否为已存在的标准 Markdown 表格表头（下一行是 --- 分隔线）。"""
+    if index + 1 >= len(lines):
+        return False
+    return "|" in lines[index] and bool(_MD_TABLE_SEP_RE.match(lines[index + 1]))
+
+
 def text_tables_to_markdown(
     text: str,
     *,
@@ -165,7 +175,8 @@ def text_tables_to_markdown(
         镀层厚度    ≥0.8 μm     GB/T 4677
         附着力      无脱落      IPC-TM-650
 
-    输出：标准 Markdown 表格，列与值的对应关系显式化。
+    输出：标准 Markdown 表格，列与值的对应关系显式化。对已是标准 Markdown
+    表格的片段保持幂等、不重复套壳。
     """
 
     if not text:
@@ -176,6 +187,17 @@ def text_tables_to_markdown(
     index = 0
 
     while index < len(lines):
+        # 已经是标准 Markdown 表格的块直接原样透传（保证幂等）
+        if _is_markdown_table_block_start(lines, index):
+            out.append(lines[index])
+            out.append(lines[index + 1])
+            cursor = index + 2
+            while cursor < len(lines) and "|" in lines[cursor] and lines[cursor].strip():
+                out.append(lines[cursor])
+                cursor += 1
+            index = cursor
+            continue
+
         row = _split_columns(lines[index])
         if row and len(row) >= min_cols and _looks_like_table_row(row):
             block: List[List[str]] = [row]
@@ -537,8 +559,33 @@ def augment_documents_with_multimodal(
                 # VLM 不可用时至少保留占位信息，让检索能定位到「这里有一张图」
                 description = f"（第 {image['page']} 页存在一张插图，尺寸 {image['width']}×{image['height']}，尚未生成描述）"
 
+            inherit_keys = {
+                "source_type",
+                "source_path",
+                "vendor",
+                "eda",
+                "doc_node_id",
+                "revision",
+                "tenant_id",
+                "visibility",
+                "acl_groups",
+                "owner_id",
+            }
+            try:
+                from pcb_rag import security as _security
+
+                inherit_keys.update(
+                    {
+                        _security.ACL_TENANT_FIELD,
+                        _security.ACL_VISIBILITY_FIELD,
+                        _security.ACL_GROUPS_FIELD,
+                        _security.ACL_OWNER_FIELD,
+                    }
+                )
+            except Exception:
+                pass
             image_metadata = {
-                **{k: v for k, v in metadata.items() if k in {"source_type", "source_path", "vendor", "eda", "doc_node_id"}},
+                **{k: v for k, v in metadata.items() if k in inherit_keys},
                 "modality": "image",
                 "page": image["page"],
                 "image_index": image["index"],

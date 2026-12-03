@@ -471,6 +471,28 @@ def similarity(a: str, b: str, *, k: int = 4) -> float:
     return inter / union if union else 0.0
 
 
+_MINHASH_NUM_BANDS = 16
+_MINHASH_MOD = (1 << 32) - 5  # 32 位大素数，纯标准库实现零额外依赖
+_MINHASH_SEEDS: Tuple[Tuple[int, int], ...] = tuple(
+    ((i * 2654435761 + 1013904223) % _MINHASH_MOD or 1, (i * 1664525 + 374761393) % _MINHASH_MOD)
+    for i in range(1, _MINHASH_NUM_BANDS + 1)
+)
+
+
+def _minhash_bands(shingle_set: Set[str]) -> List[Tuple[int, int]]:
+    """计算 16 组确定性 MinHash 桶键，用于大批量去重时捕捉偏移重叠的近似重复块。"""
+    import zlib
+
+    if not shingle_set:
+        return []
+    hashes = [zlib.crc32(s.encode("utf-8")) & 0xFFFFFFFF for s in shingle_set]
+    bands: List[Tuple[int, int]] = []
+    for band_idx, (a, b) in enumerate(_MINHASH_SEEDS):
+        mh = min((a * h + b) % _MINHASH_MOD for h in hashes)
+        bands.append((band_idx, mh))
+    return bands
+
+
 def dedupe_nodes(
     nodes: Optional[Sequence[Any]],
     *,
@@ -479,8 +501,10 @@ def dedupe_nodes(
 ) -> List[Any]:
     """去掉内容近似重复的节点，保留先出现（通常分数更高）的那个。
 
-    先按文本签名分桶（长度 + 首尾片段）再用 Jaccard 精确比对，
-    避免 O(n²) 全量比较带来的延迟。
+    - 中小候选集（<= 128 条，覆盖在线检索 Top-K）：直接做长度过滤 + 4-shingle Jaccard 精确比对，
+      彻底避免因切块偏移几字符导致的漏去重
+    - 大批量语料（> 128 条）：采用 16-band MinHash LSH 召回候选后再算精确 Jaccard，
+      既能捕获偏移重复，又保持近似 O(N) 耗时
     """
 
     if not nodes:
@@ -491,7 +515,8 @@ def dedupe_nodes(
     kept: List[Any] = []
     kept_texts: List[str] = []
     kept_shingles: List[Set[str]] = []
-    buckets: Dict[str, List[int]] = {}
+    use_lsh = len(nodes) > 128
+    lsh_buckets: Dict[Tuple[int, int], List[int]] = {}
 
     for item in nodes:
         text = _node_get_text(item)
@@ -501,20 +526,31 @@ def dedupe_nodes(
             kept.append(item)
             continue
 
-        signature = _bucket_key(text)
-        candidate_indexes = buckets.get(signature, [])
-        shingle_set: Optional[Set[str]] = None
+        shingle_set = _shingles(text)
+        if not shingle_set:
+            kept.append(item)
+            continue
+
+        if use_lsh:
+            bands = _minhash_bands(shingle_set)
+            candidate_indexes_set: Set[int] = set()
+            for bk in bands:
+                candidate_indexes_set.update(lsh_buckets.get(bk, ()))
+            candidate_indexes: Iterable[int] = candidate_indexes_set
+        else:
+            bands = []
+            candidate_indexes = range(len(kept_texts))
+
         duplicate = False
+        text_len = len(text)
 
         for idx in candidate_indexes:
-            other = kept_texts[idx]
+            other_len = len(kept_texts[idx])
             # 长度差过大直接跳过，避免无效的集合运算
-            if max(len(text), len(other)) > 1.6 * min(len(text), len(other)):
+            if max(text_len, other_len) > 1.6 * min(text_len, other_len):
                 continue
-            if shingle_set is None:
-                shingle_set = _shingles(text)
             other_set = kept_shingles[idx]
-            if not shingle_set or not other_set:
+            if not other_set:
                 continue
             inter = len(shingle_set & other_set)
             union = len(shingle_set | other_set)
@@ -525,12 +561,13 @@ def dedupe_nodes(
         if duplicate:
             continue
 
-        if shingle_set is None:
-            shingle_set = _shingles(text)
+        new_idx = len(kept_texts)
         kept.append(item)
         kept_texts.append(text)
         kept_shingles.append(shingle_set)
-        buckets.setdefault(signature, []).append(len(kept) - 1)
+        if use_lsh:
+            for bk in bands:
+                lsh_buckets.setdefault(bk, []).append(new_idx)
 
     removed = len(nodes) - len(kept)
     if removed:
