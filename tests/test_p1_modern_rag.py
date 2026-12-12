@@ -41,8 +41,18 @@ class TestSmartPDFParser:
 
     def test_vlm_triage_routes_only_complex_pages_and_falls_back(self):
         pages = [
-            {"page": 1, "text": "纯文本目录说明" * 20, "triage": triage_pdf_page("纯文本目录说明" * 20), "png_bytes": b"p1"},
-            {"page": 2, "text": "图2", "triage": triage_pdf_page("图2", image_count=1, image_coverage=0.8), "png_bytes": b"p2"},
+            {
+                "page": 1,
+                "text": "纯文本目录说明" * 20,
+                "triage": triage_pdf_page("纯文本目录说明" * 20),
+                "png_bytes": b"p1",
+            },
+            {
+                "page": 2,
+                "text": "图2",
+                "triage": triage_pdf_page("图2", image_count=1, image_coverage=0.8),
+                "png_bytes": b"p2",
+            },
         ]
         vlm_calls: list[bytes] = []
 
@@ -70,7 +80,9 @@ class TestSmartPDFParser:
             "spec.pdf",
             mode="auto",
             page_extractor=lambda _p: pages,
-            docling_parser=lambda _p: [{"page": 1, "text": "# 3.6 孔壁铜厚", "bboxes": [{"kind": "table", "bbox": [0, 0, 100, 50]}]}],
+            docling_parser=lambda _p: [
+                {"page": 1, "text": "# 3.6 孔壁铜厚", "bboxes": [{"kind": "table", "bbox": [0, 0, 100, 50]}]}
+            ],
         )
         assert len(dl_docs) == 1
         assert dl_docs[0].metadata["pdf_parser_backend"] == "docling"
@@ -160,7 +172,14 @@ class TestTocTreePageIndex:
         store = RevisionStore(tmp_path / "state.json")
         inserted = {}
         active = run_ingestion(
-            [SimpleNamespace(id_="d1", text="3.6 孔壁铜厚不小于 25 μm。", hash="h1", metadata={"doc_node_id": "d1", "file_path": "IPC.txt"})],
+            [
+                SimpleNamespace(
+                    id_="d1",
+                    text="3.6 孔壁铜厚不小于 25 μm。",
+                    hash="h1",
+                    metadata={"doc_node_id": "d1", "file_path": "IPC.txt"},
+                )
+            ],
             pipeline=pipeline_fingerprints({}),
             collection="pcb_toc",
             store=store,
@@ -168,7 +187,13 @@ class TestTocTreePageIndex:
                 TextNode(
                     id_="ch1",
                     text=docs[0].text,
-                    metadata={"source_path": "IPC.txt", "source_type": "standard", "doc_node_id": "d1", "section": "3.6 孔壁铜厚", "page_label": "1"},
+                    metadata={
+                        "source_path": "IPC.txt",
+                        "source_type": "standard",
+                        "doc_node_id": "d1",
+                        "section": "3.6 孔壁铜厚",
+                        "page_label": "1",
+                    },
                 )
             ],
             insert=lambda batch: inserted.update({n.id_: n for n in batch}),
@@ -204,7 +229,9 @@ class TestContextualEmbeddingsAndModernRerankers:
                         "data": [
                             {
                                 "index": i,
-                                "data": [{"index": j, "embedding": [float(i + 1), float(j + 1)]} for j, _ in enumerate(group)],
+                                "data": [
+                                    {"index": j, "embedding": [float(i + 1), float(j + 1)]} for j, _ in enumerate(group)
+                                ],
                             }
                             for i, group in enumerate(json["inputs"])
                         ],
@@ -274,12 +301,16 @@ class TestContextualEmbeddingsAndModernRerankers:
 
 class TestCRAGAndPromptCaching:
     def test_crag_three_states_and_pipeline_retry(self, offline_pipeline):
-        good = [SimpleNamespace(node=SimpleNamespace(text="IPC-6012E 规定孔壁铜厚不小于 25 μm。", metadata={}), score=0.92)]
+        good = [
+            SimpleNamespace(node=SimpleNamespace(text="IPC-6012E 规定孔壁铜厚不小于 25 μm。", metadata={}), score=0.92)
+        ]
         verdict_ok = assess_retrieval_confidence("IPC-6012E 孔壁铜厚要求", good, score_kind="rerank")
         assert verdict_ok.status == "correct" and verdict_ok.action == "pass"
 
         bad = [SimpleNamespace(node=SimpleNamespace(text="表面涂覆包装防潮要求。", metadata={}), score=0.12)]
-        verdict_bad = assess_retrieval_confidence("IPC-6012E 孔壁铜厚要求", bad, score_kind="rerank", has_business_filters=True)
+        verdict_bad = assess_retrieval_confidence(
+            "IPC-6012E 孔壁铜厚要求", bad, score_kind="rerank", has_business_filters=True
+        )
         assert verdict_bad.status == "incorrect" and verdict_bad.action == "relax_filters"
         assert "missing_requested_standard" in verdict_bad.reasons
 
@@ -290,7 +321,9 @@ class TestCRAGAndPromptCaching:
 
     def test_prompt_cache_split_and_cached_token_accounting(self, monkeypatch):
         template = "你是 PCB 专家。\n要求：严格引用。\n\n参考文档：\n{context}\n\n用户问题：{query}\n回答："
-        node = SimpleNamespace(node=TextNode(id_="d1", text="铜厚不小于 35 μm。", metadata={"source_path": "a.txt"}), score=0.9)
+        node = SimpleNamespace(
+            node=TextNode(id_="d1", text="铜厚不小于 35 μm。", metadata={"source_path": "a.txt"}), score=0.9
+        )
         req = build_generation_request(
             [node], template, query="铜厚要求？", context_budget=2000, request_limit=8000, output_reserve=512
         )

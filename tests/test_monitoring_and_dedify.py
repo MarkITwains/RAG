@@ -106,8 +106,12 @@ class TestMonitoringEnginePureLogic:
 
         for _ in range(8):
             tm.record_request(method="POST", path="/api/ask", status=200, duration_ms=120.0, trace_id="t-ok")
-        tm.record_request(method="POST", path="/api/ask", status=429, duration_ms=5.0, trace_id="t-429", detail="queue full")
-        tm.record_request(method="POST", path="/api/ask", status=504, duration_ms=30000.0, trace_id="t-504", detail="timeout")
+        tm.record_request(
+            method="POST", path="/api/ask", status=429, duration_ms=5.0, trace_id="t-429", detail="queue full"
+        )
+        tm.record_request(
+            method="POST", path="/api/ask", status=504, duration_ms=30000.0, trace_id="t-504", detail="timeout"
+        )
 
         snap = tm.snapshot()
         assert snap["total_requests"] == 10
@@ -137,9 +141,18 @@ class TestMonitoringEnginePureLogic:
             "status_classes": {"2xx": 18, "4xx": 1, "5xx": 1},
             "rejected_429": 1,
             "timeouts_504": 1,
-            "window_5m": {"requests": 20, "errors_5xx": 1, "rejected_429": 1, "timeouts_504": 1, "error_5xx_rate_pct": 5.0},
+            "window_5m": {
+                "requests": 20,
+                "errors_5xx": 1,
+                "rejected_429": 1,
+                "timeouts_504": 1,
+                "error_5xx_rate_pct": 5.0,
+            },
         }
-        metrics = {"counters": {"cache.hit": 4}, "histograms": {"http.rag_request_ms": {"count": 5, "p50": 500, "p95": 9500, "p99": 11000}}}
+        metrics = {
+            "counters": {"cache.hit": 4},
+            "histograms": {"http.rag_request_ms": {"count": 5, "p50": 500, "p95": 9500, "p99": 11000}},
+        }
         resources = {"rss_mb": 256.0, "disk": {"free_gb": 12.0, "free_pct": 8.5}}
         sess = {"active_sessions": 900, "max_sessions": 1000}
 

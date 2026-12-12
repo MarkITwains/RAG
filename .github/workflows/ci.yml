@@ -76,8 +76,37 @@ jobs:
       - name: Byte-compile all Python sources
         run: python -m compileall -q src eval scripts tests
 
+      - name: Audit .env.example keys
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from pcb_rag.config_audit import audit_dotenv
+          report = audit_dotenv(Path(".env.example"), root=Path("."), environ={})
+          assert not report["duplicates"], f"duplicate keys: {report['duplicates']}"
+          assert not report["unknown"], f"unknown keys: {report['unknown']}"
+          print(f"[OK] .env.example audited: entries={report['entries']}, known={report['known_keys']}")
+          PY
+
       - name: Build sdist and wheel
         run: python -m build --no-isolation
+
+      - name: Verify wheel assets and CLI entry points
+        run: |
+          python - <<'PY'
+          import glob, zipfile
+          wheels = glob.glob("dist/*.whl")
+          assert len(wheels) == 1, f"expected 1 wheel, got {wheels}"
+          with zipfile.ZipFile(wheels[0]) as zf:
+              names = set(zf.namelist())
+              for asset in ("pcb_rag/webui/index.html", "pcb_rag/webui/manage.html"):
+                  assert asset in names, f"missing packaged asset: {asset}"
+              ep_files = [n for n in names if n.endswith("entry_points.txt")]
+              assert ep_files, "missing entry_points.txt"
+              ep_text = zf.read(ep_files[0]).decode("utf-8")
+              for cli in ("pcb-rag-api", "pcb-rag-mcp", "pcb-rag-clean", "pcb-rag-cleanup"):
+                  assert cli in ep_text, f"missing CLI entry point: {cli}"
+          print("[OK] wheel assets and CLI entry points verified")
+          PY
 
       - name: Upload dist artifacts
         uses: actions/upload-artifact@v4

@@ -129,7 +129,9 @@ class TestWebUiStaticAndContractAlignment:
 
         # 从 Pydantic AskReq 提取 le 约束，防止前后端范围漂移导致 422
         top_k_field = api.AskReq.model_fields["top_k"]
-        le_values = [getattr(meta, "le", None) for meta in top_k_field.metadata if getattr(meta, "le", None) is not None]
+        le_values = [
+            getattr(meta, "le", None) for meta in top_k_field.metadata if getattr(meta, "le", None) is not None
+        ]
         assert le_values and ui_max <= le_values[0]
 
 

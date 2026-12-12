@@ -127,7 +127,12 @@ class TestCitationGuardSelfRepairLoop:
         from pcb_rag.citation_verify import apply_citation_guard
 
         entries = [
-            {"index": 1, "text": "镀金层厚度应不小于 0.05 μm，按 GB/T 4677-2002 测试。", "source_path": "gbt.txt", "section": ""},
+            {
+                "index": 1,
+                "text": "镀金层厚度应不小于 0.05 μm，按 GB/T 4677-2002 测试。",
+                "source_path": "gbt.txt",
+                "section": "",
+            },
             {"index": 2, "text": "差分阻抗应控制在 100 Ω。", "source_path": "imp.txt", "section": ""},
         ]
         # 句 1 数值矛盾（0.5 vs 0.05），句 2 角标错标（[1] 应为 [2]）
@@ -178,7 +183,9 @@ class TestCitationGuardSelfRepairLoop:
 
         def fake_complete(prompt):
             if "动作说明" in prompt:
-                return SimpleNamespace(text='{"sufficient": true, "action": "ANSWER", "next_query": "", "reason": "ok"}')
+                return SimpleNamespace(
+                    text='{"sufficient": true, "action": "ANSWER", "next_query": "", "reason": "ok"}'
+                )
             if "评估" in prompt or "relevance" in prompt:
                 return SimpleNamespace(
                     text='{"relevance": 5, "completeness": 5, "accuracy": 5, "sufficiency": 5, "overall": 5, "needs_more_retrieval": false, "retrieval_suggestion": "", "reason": "looks good"}'

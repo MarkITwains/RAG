@@ -32,16 +32,18 @@
 - [适用场景](#适用场景)
 - [快速开始](#快速开始)
 - [使用方式](#使用方式)
-  - [Web 界面](#web-界面)
+  - [Web 界面与运维台](#web-界面)
   - [HTTP API](#http-api)
   - [MCP 远程协议接入](#mcp-远程协议接入)
   - [在 Python / Agent 里调用](#在-python--agent-里调用)
+- [CLI 命令速查](#cli-命令速查)
 - [日常操作](#日常操作)
 - [按需开启的功能](#按需开启的功能)
 - [选择模型后端](#选择模型后端)
 - [上线前检查](#上线前检查)
 - [配置参考](#配置参考)
 - [评测](#评测)
+- [CI/CD 门禁清单](#cicd-门禁清单)
 - [常见问题](#常见问题)
 - [更多文档](#更多文档)
 - [公开仓库说明](#公开仓库说明)
@@ -142,10 +144,10 @@ bash scripts/run_ingest.sh      # 等价：python -m pcb_rag.ingest
 bash scripts/run_query.sh       # 等价：python -m pcb_rag.query
 ```
 
-或者启动服务，用浏览器打开 `http://localhost:8000/`：
+或者启动服务，用浏览器打开 `http://localhost:8000/`（运维监控台在 `/manage`）：
 
 ```bash
-bash scripts/serve_api.sh       # 默认端口 8000，可用 API_PORT 修改
+pcb-rag-api                     # 或 bash scripts/serve_api.sh（默认端口 8000，可用 API_PORT 修改）
 ```
 
 可以试试这些问题：
@@ -161,19 +163,18 @@ Altium Designer 中如何处理高速差分线等长？
 
 ### Web 界面
 
-服务启动后访问 `http://localhost:8000/`。页面是单个静态文件（`src/pcb_rag/webui/index.html`），不需要构建，离线部署也能用。
+服务启动后访问 `http://localhost:8000/`（或 `/ui`），运维监控台位于 `http://localhost:8000/manage`。两页均为零构建单文件静态页（`src/pcb_rag/webui/index.html` 与 `manage.html`），离线内网可直接部署，共享浏览器本地凭据并适配桌面与移动端。
 
 | 能力 | 说明 |
 | --- | --- |
-| 流式问答 | 检索完先列出证据，答案逐段出现 |
-| 证据溯源 | 列出原文片段、章节、得分；答案里的 `[n]` 可点击定位 |
-| 检索参数 | 召回条数、相似度阈值可以在页面上直接调 |
-| 多轮对话 | 自动带上最近 6 轮问答，后续问题可以说"它"、"上面那个" |
-| 状态指示 | 顶栏显示索引、词法索引、精排是否就绪 |
+| 流式问答与停止生成 | 检索完先推证据，答案逐段渲染（支持 GFM 表格与代码块）；生成中可随时停止并保留已输出内容 |
+| 证据溯源与诊断遥测 | 列出原文片段、章节、得分进度条与 Token 数；点击 `[n]` 角标定位原文；底部展示路由、耗时与降级提示 |
+| 检索参数与深度反思 | 页面直接调节召回条数（1–20）、得分阈值，以及一键开关「深度反思（Self-RAG）」 |
+| 服务端多轮会话抽屉 | 接入 `/api/sessions` 持久化记忆，支持新建、切换、清空、内联二次确认删除，刷新页面不丢失上下文 |
+| 真实鉴权与健康指示 | 顶栏通过 `/health/detail` 真实校验 `RAG_API_TOKEN`，实时显示健康等级、告警数与并发速率 |
+| `/manage` 运维监控台 | 五大工作台分页：状态监控与总览（9 项探针/告警/Prometheus/追踪）、文档清单、输入清洗试洗、存储回收、图谱溯源 |
 
-第一次提问如果提示 401，点右上角「凭据」，填入 `.env` 里的 `RAG_API_TOKEN`（与 `/manage` 管理页共享浏览器本地存储，保存后经 `/health/detail` 实时校验）。
-
-运维管理台在 `/manage`。集成了 9 项组件健康探针、实时并发与错误率监控、主动告警、Prometheus 导出、文档阶段清单、输入数据清洗预览、存储清理与图谱证据定位。开了权限控制时，管理操作需要管理员身份。
+第一次提问如果提示 401，点右上角「凭据」，填入 `.env` 里的 `RAG_API_TOKEN`（与 `/manage` 管理页共享浏览器本地存储，保存后经 `/health/detail` 实时校验）。开了权限控制时，管理操作需要管理员身份。
 
 ### HTTP API
 
@@ -278,6 +279,17 @@ python examples/agent_toolkit_demo.py --mode react    # 文本协议的 agent �
 
 更多说明见 [examples/README.md](examples/README.md)。
 
+## CLI 命令速查
+
+安装后（`pip install -e .`）提供 4 个一级命令，均支持 `--help`：
+
+| 命令 | 模块入口 | 用途 |
+| --- | --- | --- |
+| `pcb-rag-api` | `pcb_rag.api_server:main` | 启动独立 HTTP API、Web 问答/运维台与 `/mcp` 服务 |
+| `pcb-rag-mcp` | `pcb_rag.mcp_server:main` | 启动本地 stdio 模式 MCP 服务端 |
+| `pcb-rag-clean` | `pcb_rag.cleaning.runner:main` | 批量输入语料清理、去重隔离与质检体检（默认 `--dry-run`） |
+| `pcb-rag-cleanup` | `pcb_rag.cleanup:main` | 全链路存储清理与历史版本回收（默认 `--dry-run`） |
+
 ## 日常操作
 
 ### 新增或更新文档
@@ -317,6 +329,46 @@ python -m pcb_rag.migrate --target-collection pcb_kb_v2 --execute   # 建新集�
 python -m pcb_rag.migrate --stage graph --execute
 ```
 
+### 输入语料清洗与体检
+
+入库前可用内置 9 阶段 PCB 清理框架（编码/Mojibake、Unicode、OCR 乱码、国标号/小数/章节/单位修复、页眉/目录去噪、对齐表转 Markdown、脱敏、20-gram 去重与质量门控）做只读体检或离线清洗，默认绝不覆盖源目录：
+
+```bash
+# 1. 只读预览体检（不改写任何文件）
+pcb-rag-clean --input-dir ./data/nonFixed_docs
+
+# 2. 批量写出干净语料，重复或低质量文件自动分流至隔离区
+pcb-rag-clean --input-dir ./data/nonFixed_docs \
+  --output-dir ./data/cleaned_docs \
+  --quarantine-dir ./data/quarantine_docs \
+  --report ./data/cleaning_report.json \
+  --profile pcb_standard --execute
+```
+
+也可在 `.env` 设置 `DATA_CLEANING_ENABLED=1` 让入库阶段自动清洗，或在 `/manage` 的「输入数据清洗」分页在线试洗与体检。
+
+### 存储清理与版本回收
+
+定期回收历史死快照、旧向量行、孤儿图集合、旧多向量行、过期缓存/会话、超限日志与重排计费库。默认始终保护当前发布版（`active`）、上一回滚版（`previous`）与活跃待发布任务：
+
+```bash
+# 只读预览可回收条目与空间（默认 dry-run）
+pcb-rag-cleanup
+
+# 显式执行清理（或通过 /manage「存储清理与回收」分页按项勾选）
+pcb-rag-cleanup --execute
+```
+
+### 状态监控、K8s 探针与 Prometheus 抓取
+
+```bash
+curl http://127.0.0.1:8000/health/live                                  # K8s Liveness（存活）
+curl -i http://127.0.0.1:8000/health/ready                                # K8s Readiness（未就绪返回 503）
+curl http://127.0.0.1:8000/metrics/prometheus                             # Prometheus OpenMetrics 0.0.4
+curl -H "Authorization: Bearer $RAG_API_TOKEN" \
+  "http://127.0.0.1:8000/api/admin/monitoring?probe=true"                 # 9 项组件探活 + 主动告警 + 并发饱和度
+```
+
 ## 按需开启的功能
 
 都在 `.env` 里改，改完重启服务。
@@ -327,8 +379,17 @@ python -m pcb_rag.migrate --stage graph --execute
 | HyDE 查询增强 | 问题很短、说得不完整 | `HYDE_ENABLED=1` | 开 |
 | 复合问题拆分 | 一句话问了好几件事 | `QUERY_DECOMPOSE_ENABLED=1` | 开 |
 | Step-back 背景补充 | 问题太具体，需要上位知识 | `QUERY_STEP_BACK_ENABLED=1` | 开 |
-| 引用标注 | 答案要标出处 | `CITATION_ENABLED=1` | 开 |
+| 引用标注与数值核验 | 答案标出处并校验工程数值/标准版本一致性 | `CITATION_ENABLED=1`、`CITATION_VERIFY_ENABLED=1` | 开 |
 | 语义缓存 | 重复问题多，想省钱 | `SEMANTIC_CACHE_ENABLED=1` | 开 |
+| HippoRAG 2 图 PPR | 图谱开启时用二部图 PageRank 强化多跳推理 | `GRAPH_PPR_ENABLED=1` | 开 |
+| Milvus 2.6 原生 BM25 / Hybrid | 希望由 Milvus 单次 RPC 服务端融合向量+稀疏词法 | `LEXICAL_BACKEND=milvus_hybrid`、`MILVUS_NATIVE_BM25_SCHEMA=1`、`MILVUS_HYBRID_RPC=1` | `local` |
+| 智能 PDF 分流解析 | 扫描版/复杂表格 PDF 较多 | `PDF_PARSER=docling` / `mineru` / `vlm_triage` / `auto` | `pymupdf` |
+| PageIndex 目录树索引 | 长国标文档需要按章节树与跨条引用精准定位 | `TOC_TREE_ENABLED=1` | 关 |
+| CRAG 置信度门控 | 低置信召回时自动放宽过滤或步退补检 | `CRAG_ENABLED=1` | 关 |
+| Prompt Caching 分层 | 兼容厂商前缀缓存降本提速 | `PROMPT_CACHE_SPLIT=1` | 关 |
+| Milvus 2.6 多向量视觉索引 | 图纸/叠层图需要 ColVision / Jina v4 `MAX_SIM` 检索 | `MULTIVECTOR_ENABLED=1` | 关 |
+| 输入数据在线清洗 | 原始 OCR 语料入库时自动规范化并隔离低质/重复文档 | `DATA_CLEANING_ENABLED=1`、`DATA_CLEANING_QUARANTINE_ON_INGEST=1` | 关 |
+| 后台自动保留回收 | 除日常会话/缓存/日志外，后台自动清理历史死快照与旧向量 | `AUTO_RETENTION_CLEANUP=1` | 关 |
 | GraphRAG 图检索 | 问题涉及多个概念之间的关系 | `GRAPH_RAG_ENABLED=1`，先[补建图谱](#补建图谱) | 关 |
 | 多轮迭代检索 | 一次查不全，要自己判断再查 | `SELF_RAG_ENABLED=1`，请求里再传 `use_self_rag: true` | 关 |
 | 上下文压缩 | 召回内容太长，想省 token | `CONTEXT_COMPRESSION_ENABLED=1` | 关 |
@@ -383,7 +444,7 @@ RERANK_BACKEND=qwen3reranker
 | 跨域 | `CORS_ALLOW_ORIGINS` 默认为空。只有浏览器要直连时，才按来源白名单配置 |
 | 身份头 | `ACL_TRUST_HEADERS` 保持 `0`。打开后任何人都能自称管理员读全库。只有网关会剥离客户端同名头时才开，并同时设 `ACL_TRUST_HEADERS_ACK=1` |
 | 用户身份 | 多租户场景用 `AUTH_TOKEN_PRINCIPALS_FILE` 把口令映射到用户、租户、角色 |
-| 健康检查 | 探针用 `/health`；`/health/detail` 含配置摘要，需要口令 |
+| 健康与探针 | K8s 存活探针用 `/health/live`，就绪探针用 `/health/ready`（未就绪返回 503）；监控大盘用 `/api/admin/monitoring` 与 `/metrics/prometheus` |
 | 并发和超时 | `RAG_MAX_CONCURRENT` / `RAG_MAX_QUEUED`（默认 8 / 16），`RAG_REQUEST_TIMEOUT`（默认 120 秒） |
 | 费用上限 | `RAG_MAX_MODEL_CALLS`、`RERANK_TOKEN_BUDGET`、`RERANK_REQUEST_BUDGET` 可限制单请求或累计用量 |
 | 密钥 | `.env`、原始数据和模型缓存不要提交到仓库 |
@@ -585,9 +646,49 @@ RERANK_BACKEND=qwen3reranker
 | `TRACE_ENABLED` | `1` | 是否记录 tracing |
 | `TRACE_LOG_PATH` | `./data/traces.jsonl` | trace 落盘路径 |
 | `TRACE_SAMPLE_RATE` | `1.0` | 采样率（高 QPS 可降到 `0.1`） |
+| `SLOW_SPAN_MS` | `3000` | 慢 Span 标记阈值（毫秒） |
+| `MONITOR_ALERT_ERROR_RATE_PCT` | `5.0` | 近 5 分钟 5xx 错误率主动告警阈值（%） |
+| `MONITOR_ALERT_P95_MS` | `8000` | 核心指标 P95 延迟主动告警阈值（毫秒） |
 | `MULTIMODAL_ENABLED` | `0` | 是否启用 PDF 图片描述（需配置视觉模型） |
 | `MULTIMODAL_VLM_MODEL` | 空 | 视觉模型名（留空复用 `LLM_MODEL`） |
 | `TABLE_MARKDOWN_ENABLED` | `1` | 表格结构化为 Markdown（零成本） |
+
+</details>
+
+<details>
+<summary>现代 RAG 增强（P0–P2）</summary>
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `LEXICAL_BACKEND` | `local` | 词法后端：`local` / `milvus_bm25` / `milvus_hybrid` / `auto` |
+| `MILVUS_NATIVE_BM25_SCHEMA` | `0` | 为新建集合启用 Milvus 2.6 原生 BM25 稀疏字段 Schema |
+| `MILVUS_HYBRID_RPC` | `0` | 单次 RPC 服务端融合 `hybrid_search`（需集合支持原生 BM25） |
+| `CITATION_VERIFY_ENABLED` / `CITATION_AUTO_REPAIR` | `1` / `1` | 确定性工程数值/标准版本引用核验与错标单角标自动修正 |
+| `GRAPH_PPR_ENABLED` / `GRAPH_PPR_DAMPING` | `1` / `0.85` | HippoRAG 2 式二部图 Personalized PageRank |
+| `PDF_PARSER` | `pymupdf` | PDF 分流解析器：`pymupdf` / `docling` / `mineru` / `vlm_triage` / `auto` |
+| `TOC_TREE_ENABLED` / `TOC_TREE_WEIGHT` | `0` / `0.45` | PageIndex 风格章节树状目录推理召回路 |
+| `EMBED_LATE_CHUNKING` | `1` | 语境向量化（配合 `EMBED_API_PROVIDER=voyage_context` 或 `jina`） |
+| `RERANK_INSTRUCTION` | 空 | Reasoning Reranker 指令前缀（如 Qwen3-Reranker / Jina v3.5） |
+| `CRAG_ENABLED` | `0` | 确定性 CRAG 检索置信门控（低置信自动放宽过滤或步退补检） |
+| `PROMPT_CACHE_SPLIT` | `0` | Prompt Caching 前缀分层（拆分为稳定 System + 动态 User） |
+| `MULTIVECTOR_ENABLED` / `MULTIVECTOR_PROVIDER` | `0` / `jina_v4` | Milvus 2.6 多向量视觉检索（`MAX_SIM`） |
+
+</details>
+
+<details>
+<summary>输入数据清理与存储回收</summary>
+
+| 变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DATA_CLEANING_ENABLED` | `0` | 入库阶段是否启用统一 9 阶段清理框架 |
+| `DATA_CLEANING_PROFILE` | `pcb_standard` | 清理配置档案：`minimal` / `pcb_standard` / `strict` |
+| `DATA_CLEANING_QUARANTINE_ON_INGEST` | `0` | 入库阶段是否跳过被质检/去重判定为 `quarantine` 的文档 |
+| `DATA_CLEANING_RULES_FILE` | 空 | 外置自定义正则替换规则 JSON 文件路径 |
+| `MAINTENANCE_CLEANUP_INTERVAL` | `300` | 后台保活清理间隔（秒） |
+| `AUTO_LOG_ROTATION` | `1` | 后台自动滚动裁剪 `traces.jsonl` 与用量账本 |
+| `AUTO_RETENTION_CLEANUP` | `0` | 后台是否自动回收历史快照/旧向量/孤儿图集合 |
+| `CLEANUP_KEEP_SNAPSHOTS` / `CLEANUP_KEEP_PREVIOUS` | `2` / `1` | 保留快照配额与强制保留 `previous` 回滚版开关 |
+| `CLEANUP_VACUUM_SQLITE` | `1` | 清理过期 SQLite 记录后是否执行 `VACUUM` |
 
 </details>
 
@@ -633,6 +734,16 @@ python eval/evaluate_recall.py --rrf-k 40 --recall-k 200 --rerank --rerank-top-n
 未显式传参时，评测脚本与线上并不同参，分数不能直接当作线上指标。指标只适合在同一个数据集内比较不同配置，原因见 [已知问题](docs/ARCHITECTURE.md#已知问题known-issues)。
 
 </details>
+
+## CI/CD 门禁清单
+
+仓库同时配置了 GitHub Actions（[.github/workflows/ci.yml](.github/workflows/ci.yml)）与 GitLab CI（[.gitlab-ci.yml](.gitlab-ci.yml)），每次 Push / PR 自动执行三段门禁：
+
+| 阶段 | 校验项 | 目的 |
+| --- | --- | --- |
+| **lint** | `ruff check .` + `ruff format --check tests` | 拦截全仓静态错误并保持测试集格式一致 |
+| **build** | `compileall` + `.env.example` 配置审计 + `python -m build` + Wheel 产物验收 | 确保无语法错误、`.env.example` 零重复/漂移键、静态页（`index.html`/`manage.html`）与 4 个 CLI 入口（`pcb-rag-api`/`mcp`/`clean`/`cleanup`）完整打包 |
+| **test** | Python 3.10–3.13 矩阵 + `REQUIRE_LLAMA_INDEX=1` + `check_env.py --dependencies-only` + `pytest -m "not integration"` + 覆盖率上传 | 强制校验关键回归依赖齐备、20+ 纯逻辑模块顶层零重型依赖、前后端 API 路由零死链及全量离线回归通过 |
 
 ## 常见问题
 

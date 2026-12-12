@@ -13,13 +13,27 @@ import pytest
 PURE_LOGIC_MODULES = [
     "pcb_rag",
     "pcb_rag.cache",
-    "pcb_rag.preprocess_docs",
-    "eval.metrics",
-    # 检索核心逻辑必须保持"无重型依赖"，否则测试只能靠 importorskip 静默跳过
-    # （曾经的教训：同一套 RRF 在仓库里长出了好几份实现，而一份都测不到）
+    "pcb_rag.citation_verify",
+    "pcb_rag.cleaning",
+    "pcb_rag.cleaning.base",
+    "pcb_rag.cleaning.quality",
+    "pcb_rag.cleaning.runner",
+    "pcb_rag.cleaning.stages",
+    "pcb_rag.cleanup",
+    "pcb_rag.config_audit",
+    "pcb_rag.contextual_embeddings",
+    "pcb_rag.crag",
     "pcb_rag.fusion",
+    "pcb_rag.graph_ppr",
     "pcb_rag.incremental",
+    "pcb_rag.mcp_server",
+    "pcb_rag.milvus_hybrid",
     "pcb_rag.monitoring",
+    "pcb_rag.multivector",
+    "pcb_rag.pdf_parser",
+    "pcb_rag.preprocess_docs",
+    "pcb_rag.toc_tree",
+    "eval.metrics",
 ]
 
 HEAVY_MODULES = [

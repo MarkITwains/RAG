@@ -142,7 +142,13 @@ class TestSnapshotAndMigrationCleanup:
             {
                 "version": 1,
                 "active": {"revision": "r1", "collection": "pcb", "docs": {}, "artifacts": {}},
-                "pending": {"revision": "r_stuck", "collection": "pcb", "started_at": now - 48 * 3600, "docs": {}, "stages": {}},
+                "pending": {
+                    "revision": "r_stuck",
+                    "collection": "pcb",
+                    "started_at": now - 48 * 3600,
+                    "docs": {},
+                    "stages": {},
+                },
             }
         )
         # 默认不清空 pending 指针
@@ -173,7 +179,12 @@ class TestSnapshotAndMigrationCleanup:
         store.write(
             {
                 "version": 1,
-                "active": {"revision": "rev_v2", "collection": "pcb_v2", "docs": {}, "artifacts": {"chunks": str(active_chunk)}},
+                "active": {
+                    "revision": "rev_v2",
+                    "collection": "pcb_v2",
+                    "docs": {},
+                    "artifacts": {"chunks": str(active_chunk)},
+                },
                 "pending": {},
             }
         )
@@ -323,15 +334,36 @@ class TestRuntimeCacheSessionLogAndRerankCleanup:
         now = 1_750_000_000.0
         db_path = tmp_path / "control.sqlite3"
         old_ctrl = RerankControl(db_path, "production:2025-01-01", 0, 0)
-        t_old = old_ctrl.reserve(provider="p", model="m", query="q", documents=["d"], interval=0, phase="p", activity="a", current_time=now - 60 * 86400)
+        t_old = old_ctrl.reserve(
+            provider="p",
+            model="m",
+            query="q",
+            documents=["d"],
+            interval=0,
+            phase="p",
+            activity="a",
+            current_time=now - 60 * 86400,
+        )
         old_ctrl.finish(t_old, status="success", actual_tokens=10)
         with old_ctrl.connect() as db:
             old_iso = "2025-01-02T00:00:00+00:00"
-            db.execute("UPDATE requests SET started_at=?, finished_at=? WHERE scope=?", (old_iso, old_iso, "production:2025-01-01"))
+            db.execute(
+                "UPDATE requests SET started_at=?, finished_at=? WHERE scope=?",
+                (old_iso, old_iso, "production:2025-01-01"),
+            )
             db.execute("UPDATE budgets SET updated_at=? WHERE scope=?", (old_iso, "production:2025-01-01"))
 
         active_ctrl = RerankControl(db_path, "production:active", 1000, 10)
-        t_live = active_ctrl.reserve(provider="p", model="m", query="q", documents=["d"], interval=0, phase="p", activity="a", current_time=now - 60)
+        t_live = active_ctrl.reserve(
+            provider="p",
+            model="m",
+            query="q",
+            documents=["d"],
+            interval=0,
+            phase="p",
+            activity="a",
+            current_time=now - 60,
+        )
         active_ctrl.finish(t_live, status="success", actual_tokens=20)
 
         done = cleanup_rerank_db(
@@ -357,7 +389,11 @@ class TestOrchestratorCLIAndAdminAPI:
         (snap_root / "rev_old").mkdir(parents=True)
         (snap_root / "rev_old" / "chunks.jsonl").write_text("old-data\n", encoding="utf-8")
         RevisionStore(state_file).write(
-            {"version": 1, "active": {"revision": "rev_live", "collection": "cli", "docs": {}, "artifacts": {}}, "pending": {}}
+            {
+                "version": 1,
+                "active": {"revision": "rev_live", "collection": "cli", "docs": {}, "artifacts": {}},
+                "pending": {},
+            }
         )
 
         code = cleanup_cli_main(
@@ -370,7 +406,17 @@ class TestOrchestratorCLIAndAdminAPI:
         assert (snap_root / "rev_old").is_dir()
 
         code2 = cleanup_cli_main(
-            ["--execute", "--state", str(state_file), "--collection", "cli", "--targets", "snapshots", "--keep-snapshots", "1"]
+            [
+                "--execute",
+                "--state",
+                str(state_file),
+                "--collection",
+                "cli",
+                "--targets",
+                "snapshots",
+                "--keep-snapshots",
+                "1",
+            ]
         )
         assert code2 == 0
         out2 = json.loads(capsys.readouterr().out)
@@ -410,23 +456,35 @@ class TestOrchestratorCLIAndAdminAPI:
         assert preview.json()["dry_run"] is True
 
         # 非法目标名返回 400
-        bad = client.post("/api/admin/cleanup", headers=admin_headers, json={"dry_run": True, "targets": ["nonexistent"]})
+        bad = client.post(
+            "/api/admin/cleanup", headers=admin_headers, json={"dry_run": True, "targets": ["nonexistent"]}
+        )
         assert bad.status_code == 400
 
         # 入库任务运行中时，拒绝非 dry_run 存储回收（409）
         monkeypatch.setattr(management.JOBS, "status", lambda: {"status": "running"})
-        blocked = client.post("/api/admin/cleanup", headers=admin_headers, json={"dry_run": False, "targets": ["snapshots"]})
+        blocked = client.post(
+            "/api/admin/cleanup", headers=admin_headers, json={"dry_run": False, "targets": ["snapshots"]}
+        )
         assert blocked.status_code == 409
 
         # 允许纯运行时目标或空闲时执行
         monkeypatch.setattr(management.JOBS, "status", lambda: {"status": "idle"})
-        ok = client.post("/api/admin/cleanup", headers=admin_headers, json={"dry_run": False, "targets": ["caches", "sessions"]})
+        ok = client.post(
+            "/api/admin/cleanup", headers=admin_headers, json={"dry_run": False, "targets": ["caches", "sessions"]}
+        )
         assert ok.status_code == 200
         assert ok.json()["dry_run"] is False
 
     def test_run_cleanup_isolates_errors_per_category(self, tmp_path):
         store = RevisionStore(tmp_path / "state.json")
-        store.write({"version": 1, "active": {"revision": "r1", "collection": "pcb", "docs": {"d1": {"revision": "dr1"}}, "artifacts": {}}, "pending": {}})
+        store.write(
+            {
+                "version": 1,
+                "active": {"revision": "r1", "collection": "pcb", "docs": {"d1": {"revision": "dr1"}}, "artifacts": {}},
+                "pending": {},
+            }
+        )
 
         class _BrokenClient:
             def has_collection(self, collection_name: str):

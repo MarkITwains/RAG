@@ -113,7 +113,9 @@ class TestPcbDomainCleaningStages:
     def test_strict_profile_scrubs_pii_and_custom_rules_and_plugin_stages_work(self, tmp_path):
         rules_file = tmp_path / "rules.json"
         rules_file.write_text(
-            json.dumps([{"name": "fix_film_typo", "pattern": "聚醋薄膜", "replacement": "聚酯薄膜"}], ensure_ascii=False),
+            json.dumps(
+                [{"name": "fix_film_typo", "pattern": "聚醋薄膜", "replacement": "聚酯薄膜"}], ensure_ascii=False
+            ),
             encoding="utf-8",
         )
 
@@ -234,7 +236,12 @@ class TestAdminCleaningPreviewAPI:
         monkeypatch.setattr(security, "ACL_TRUST_HEADERS_ACK", False)
 
         client = TestClient(api.app)
-        assert client.post("/api/admin/cleaning/preview", headers={"Authorization": "Bearer u-tok"}, json={"text": "x"}).status_code == 403
+        assert (
+            client.post(
+                "/api/admin/cleaning/preview", headers={"Authorization": "Bearer u-tok"}, json={"text": "x"}
+            ).status_code
+            == 403
+        )
 
         resp = client.post(
             "/api/admin/cleaning/preview",

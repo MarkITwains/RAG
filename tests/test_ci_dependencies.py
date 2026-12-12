@@ -29,6 +29,8 @@ REQUIRED_FOR_REGRESSION = [
     "llama_index.embeddings.openai",
     "llama_index.llms.openai_like",
     "fastapi",
+    "uvicorn",
+    "pydantic",
     "httpx",
     "fitz",
     "docx",
@@ -75,15 +77,52 @@ def _toplevel_imports(source: str) -> list:
     return names
 
 
+PURE_LOGIC_GUARD_MODULES = (
+    "pcb_rag.fusion",
+    "pcb_rag.incremental",
+    "pcb_rag.cache",
+    "pcb_rag.citation_verify",
+    "pcb_rag.cleaning",
+    "pcb_rag.cleaning.base",
+    "pcb_rag.cleaning.stages",
+    "pcb_rag.cleaning.quality",
+    "pcb_rag.cleaning.runner",
+    "pcb_rag.cleanup",
+    "pcb_rag.config_audit",
+    "pcb_rag.contextual_embeddings",
+    "pcb_rag.crag",
+    "pcb_rag.graph_ppr",
+    "pcb_rag.mcp_server",
+    "pcb_rag.milvus_hybrid",
+    "pcb_rag.monitoring",
+    "pcb_rag.multivector",
+    "pcb_rag.pdf_parser",
+    "pcb_rag.toc_tree",
+    "eval.metrics",
+)
+
+
 def test_pure_logic_modules_have_no_heavy_dependency():
     """反向约束：纯逻辑模块的**顶层**不允许引入重型依赖。
 
     否则这些模块只能靠 pytest.importorskip 度日 —— 而 skip 不会让 CI 变红，
     等于没测。它们的测试恰恰是本仓库里最该稳定跑起来的那批。
     """
-    for name in ("pcb_rag.fusion", "pcb_rag.incremental", "pcb_rag.cache", "eval.metrics"):
+    for name in PURE_LOGIC_GUARD_MODULES:
         module = importlib.import_module(name)
         with open(module.__file__, "r", encoding="utf-8") as fh:
             imports = _toplevel_imports(fh.read())
         offenders = [imp for imp in imports if imp.split(".")[0] in HEAVY_PREFIXES]
         assert not offenders, f"{name} 顶层不应依赖 {offenders}（可改为函数内惰性导入）"
+
+
+def test_env_example_has_no_duplicate_or_unknown_keys():
+    """CI 配置守卫：确保 .env.example 中不存在重复键或无代码消费的漂移配置项。"""
+    from pathlib import Path
+
+    from pcb_rag.config_audit import audit_dotenv
+
+    root = Path(__file__).resolve().parent.parent
+    report = audit_dotenv(root / ".env.example", root=root, environ={})
+    assert not report["duplicates"], f"duplicate keys in .env.example: {report['duplicates']}"
+    assert not report["unknown"], f"unknown keys in .env.example: {report['unknown']}"

@@ -1,7 +1,8 @@
-image: python:3.10-slim
+image: python:3.12-slim
 
 stages:
   - lint
+  - build
   - test
 
 variables:
@@ -19,44 +20,54 @@ cache:
 .default_python_setup:
   before_script:
     - python -m pip install --upgrade pip
-    - pip install -r requirements.txt
-    - pip install -e .
 
 lint:
   stage: lint
   extends: .default_python_setup
   script:
+    - python -m pip install -c requirements/constraints-wsl-py312.txt -e ".[dev]"
+    - ruff check .
+    - ruff format --check tests
+
+build:
+  stage: build
+  extends: .default_python_setup
+  script:
+    - python -m pip install -c requirements/constraints-wsl-py312.txt build setuptools wheel
+    - python -m pip install -e .
+    - python -m compileall -q src eval scripts tests
     - |
-      if [ -f pyproject.toml ] && python - <<'PY'
-      import sys
-      try:
-        import tomllib
-      except Exception:
-        import tomli as tomllib
+      python - <<'PY'
       from pathlib import Path
-      content = Path("pyproject.toml").read_bytes()
-      data = tomllib.loads(content.decode("utf-8"))
-      if "tool" in data and "ruff" in data["tool"]:
-        sys.exit(0)
-      sys.exit(1)
+      from pcb_rag.config_audit import audit_dotenv
+      report = audit_dotenv(Path(".env.example"), root=Path("."), environ={})
+      assert not report["duplicates"], f"duplicate keys: {report['duplicates']}"
+      assert not report["unknown"], f"unknown keys: {report['unknown']}"
+      print(f"[OK] .env.example audited: entries={report['entries']}, known={report['known_keys']}")
       PY
-      then
-        python -m pip install ruff
-        ruff check .
-      else
-        echo "No ruff config found, skipping lint."
-      fi
+    - python -m build --no-isolation
+    - |
+      python - <<'PY'
+      import glob, zipfile
+      wheels = glob.glob("dist/*.whl")
+      assert len(wheels) == 1, f"expected 1 wheel, got {wheels}"
+      with zipfile.ZipFile(wheels[0]) as zf:
+          names = set(zf.namelist())
+          for asset in ("pcb_rag/webui/index.html", "pcb_rag/webui/manage.html"):
+              assert asset in names, f"missing packaged asset: {asset}"
+          ep_files = [n for n in names if n.endswith("entry_points.txt")]
+          assert ep_files, "missing entry_points.txt"
+          ep_text = zf.read(ep_files[0]).decode("utf-8")
+          for cli in ("pcb-rag-api", "pcb-rag-mcp", "pcb-rag-clean", "pcb-rag-cleanup"):
+              assert cli in ep_text, f"missing CLI entry point: {cli}"
+      print("[OK] wheel assets and CLI entry points verified")
+      PY
 
 pytest:
   stage: test
   extends: .default_python_setup
+  needs: ["lint"]
   script:
-    - |
-      if [ -d tests ] || [ -f pytest.ini ] || [ -f tox.ini ] || [ -f setup.cfg ]; then
-        # test_llama extra：让 ACL 过滤合并等关键回归测试不被 importorskip 静默跳过
-        pip install -e ".[test_llama]"
-        python -m pip install pytest
-        pytest -q -rs
-      else
-        echo "No tests config found, skipping tests."
-      fi
+    - python -m pip install -c requirements/constraints-wsl-py312.txt -e ".[dev,runtime,ollama]"
+    - PCB_RAG_LOAD_DOTENV=0 LLM_BACKEND=api EMBED_BACKEND=api RERANK_ENABLED=0 python scripts/check_env.py --dependencies-only
+    - pytest -q -rs -m "not integration"

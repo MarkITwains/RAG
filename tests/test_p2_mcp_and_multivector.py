@@ -246,8 +246,18 @@ class TestMilvus26MultiVectorAndVisualRAG:
 
     def test_selective_visual_pages_and_pipeline_multivector_route(self, offline_pipeline):
         pages = [
-            {"page": 1, "text": "纯文字前言内容" * 30, "triage": triage_pdf_page("纯文字前言内容" * 30), "png_bytes": b"p1"},
-            {"page": 2, "text": "图 3 叠层剖面", "triage": triage_pdf_page("图 3 叠层剖面", image_count=1, image_coverage=0.6), "png_bytes": b"p2"},
+            {
+                "page": 1,
+                "text": "纯文字前言内容" * 30,
+                "triage": triage_pdf_page("纯文字前言内容" * 30),
+                "png_bytes": b"p1",
+            },
+            {
+                "page": 2,
+                "text": "图 3 叠层剖面",
+                "triage": triage_pdf_page("图 3 叠层剖面", image_count=1, image_coverage=0.6),
+                "png_bytes": b"p2",
+            },
         ]
         visual = select_visual_pages("guide.pdf", page_extractor=lambda _p: pages)
         assert [v["page"] for v in visual] == [2]

@@ -13,6 +13,7 @@ LEGACY_KEYS = {
     "FUSION_MODE": "only a compatibility/display setting; it does not select the fusion algorithm",
     "CHUNK_GROUP_BY_DOC": "legacy context grouping is not used by the shared evidence pipeline",
     "GRAPH_EXPAND_MAX": "only the legacy _graph_augment path; not used by the shared pipeline",
+    "DIFY_API_TOKEN": "deprecated legacy alias; rename to RAG_API_TOKEN",
 }
 DYNAMIC_KEYS = {
     "RAG_LLM_MAX_INPUT_TOKENS",
