@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 第 3 组：延迟与并发压测（历史版 TestRule.md §二.3）
-# 起 /retrieval 与 /api/ask 并发 1/4/8 各 60 次；语义缓存关闭；结束抓服务端
+# 起 /api/retrieve 与 /api/ask 并发 1/4/8 各 60 次；语义缓存关闭；结束抓服务端
 # HyDE 跳过次数与 /metrics 快照。
 set -uo pipefail
 cd /root/rag_v1
@@ -12,14 +12,14 @@ mkdir -p logs eval/reports
 
 PY=.venv/bin/python
 PORT="${API_PORT:-8000}"
-TOKEN="$DIFY_API_TOKEN"
+TOKEN="${RAG_API_TOKEN:-${DIFY_API_TOKEN:-}}"
 TS=$(date +%m%d_%H%M%S)
 SRV_LOG="logs/g3_server_${TS}.log"
 
 echo "==== 启动服务 (uvicorn :$PORT, SEMANTIC_CACHE_ENABLED=0) ===="
 # --loop asyncio：uvloop 与 query.py 的 nest_asyncio/run_until_complete 不兼容，
   #   默认 uvloop 下 build_index 会抛 'this event loop is already running'（2026-09-20 实测）
-  $PY -m uvicorn pcb_rag.dify_external_api:app --host 127.0.0.1 --port "$PORT" --loop asyncio \
+  $PY -m uvicorn pcb_rag.api_server:app --host 127.0.0.1 --port "$PORT" --loop asyncio \
   > "$SRV_LOG" 2>&1 &
 SRV_PID=$!
 
@@ -33,7 +33,7 @@ echo "  ✓ 服务就绪 (pid=$SRV_PID)"
 
 trap 'kill $SRV_PID 2>/dev/null' EXIT
 
-for ep in retrieval ask; do
+for ep in retrieve ask; do
   for conc in 1 4 8; do
     echo "==== /$ep 并发 $conc × 60 ===="
     $PY scripts/load_test.py --endpoint "$ep" --concurrency "$conc" --total 60 \

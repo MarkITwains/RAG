@@ -1,7 +1,7 @@
 # Web 界面的设计取舍
 
 **文件**：`src/pcb_rag/webui/index.html`（单文件，约 900 行，含样式与脚本）
-**入口**：`GET /` 或 `GET /ui`，由 `dify_external_api.py` 的 `web_ui()` 返回
+**入口**：`GET /` 或 `GET /ui`（问答页），`GET /manage`（运维监控台），由 `api_server.py` 返回
 
 ---
 

@@ -185,7 +185,7 @@ class SessionManager:
                 if session["owner"] == owner and datetime.now() - session["updated_at"] <= self._expire_delta
             ]
 
-    def cleanup_expired(self, *, owner=None, all_owners=False):
+    def cleanup_expired(self, *, owner=None, all_owners=False, dry_run=False):
         owner = None if all_owners else (owner or owner_key())
         with self._lock:
             targets = [
@@ -194,9 +194,61 @@ class SessionManager:
                 if (all_owners or session["owner"] == owner)
                 and datetime.now() - session["updated_at"] > self._expire_delta
             ]
-            for sid in targets:
-                self._drop(sid)
+            if not dry_run:
+                for sid in targets:
+                    self._drop(sid)
             return len(targets)
+
+    def cleanup_orphan_messages(self, *, dry_run=False) -> int:
+        """清理 SQLite 中不再归属任何有效会话的孤儿消息行。"""
+        if self._db is None:
+            return 0
+        with self._lock:
+            count = int(
+                self._db.execute(
+                    "SELECT COUNT(*) FROM messages WHERE session_id NOT IN (SELECT session_id FROM sessions)"
+                ).fetchone()[0]
+            )
+            if count and not dry_run:
+                with self._db:
+                    self._db.execute(
+                        "DELETE FROM messages WHERE session_id NOT IN (SELECT session_id FROM sessions)"
+                    )
+            return count
+
+    def compact(self) -> dict:
+        """对 SQLite 会话库执行 ``VACUUM`` 以实际回收已删除记录占用的磁盘空间。"""
+        if self._db is None:
+            return {"compacted": False, "reclaimed_bytes": 0}
+        with self._lock:
+            row = self._db.execute("PRAGMA database_list").fetchone()
+            db_file = Path(row[2]) if row and row[2] else None
+            before = db_file.stat().st_size if db_file and db_file.is_file() else 0
+            # VACUUM 不能运行在未提交事务内
+            self._db.commit()
+            self._db.execute("VACUUM")
+            after = db_file.stat().st_size if db_file and db_file.is_file() else 0
+            return {
+                "compacted": True,
+                "size_before": before,
+                "size_after": after,
+                "reclaimed_bytes": max(0, before - after),
+            }
+
+    def maintenance(self, *, all_owners=True, compact=False, dry_run=False) -> dict:
+        """统一会话清理入口：清理过期会话 + 孤儿消息 + 可选 SQLite VACUUM。"""
+        expired = self.cleanup_expired(all_owners=all_owners, dry_run=dry_run)
+        orphans = self.cleanup_orphan_messages(dry_run=dry_run)
+        vacuum_info = (
+            self.compact()
+            if (compact and not dry_run and (expired > 0 or orphans > 0))
+            else {"compacted": False, "reclaimed_bytes": 0}
+        )
+        return {
+            "expired_sessions": expired,
+            "orphan_messages": orphans,
+            **vacuum_info,
+        }
 
     def close(self):
         if self._db is not None:

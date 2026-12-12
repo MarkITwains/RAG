@@ -3,7 +3,7 @@
 <p align="center"><b>把 PCB 设计规范、工艺资料和工程文档变成能提问、带出处的知识库</b></p>
 
 <p align="center">
-  Web 问答 · HTTP API · Dify 外部知识库 · Python / Agent 元件
+  Web 问答 · 独立 HTTP API · MCP Streamable HTTP · 状态监控 · Python / Agent 元件
 </p>
 
 <p align="center">
@@ -21,9 +21,9 @@
 
 把你的 PCB 文档放进来，入库一次，就可以：
 
-- 在网页里直接提问。答案带 `[n]` 角标，点一下就能看到原文。
-- 把它配成 Dify 的外部知识库，接进工作流或对话应用。
-- 通过 HTTP API 或 Python 接口，给自己的系统或 Agent 当检索工具。
+- 在网页里直接提问（支持 GFM 表格与服务端多轮会话），答案带 `[n]` 角标，点一下就能看到原文。
+- 在 `/manage` 运维监控台实时观测 9 项组件健康、并发饱和度、主动告警、数据清洗预览与存储回收。
+- 通过独立 HTTP API（`/api/retrieve`、`/api/ask/stream`）、MCP（`/mcp`）或 Python 元件给任意业务系统与 Agent 提供检索能力。
 
 想了解检索原理、架构、已知问题和修复记录，请看 [原理与设计](docs/ARCHITECTURE.md)。
 
@@ -34,7 +34,7 @@
 - [使用方式](#使用方式)
   - [Web 界面](#web-界面)
   - [HTTP API](#http-api)
-  - [接入 Dify](#接入-dify)
+  - [MCP 远程协议接入](#mcp-远程协议接入)
   - [在 Python / Agent 里调用](#在-python--agent-里调用)
 - [日常操作](#日常操作)
 - [按需开启的功能](#按需开启的功能)
@@ -52,8 +52,10 @@
 | 场景 | 怎么用 | 入口 |
 | --- | --- | --- |
 | 工程师查规范、查工艺参数 | 在网页里提问，对照引用原文 | `http://localhost:8000/` |
-| 在 Dify 里做 PCB 助手 | 配成外部知识库 | `POST /retrieval` |
-| 在业务系统里嵌入问答 | 调用问答接口，支持流式输出 | `POST /api/ask`、`POST /api/ask/stream` |
+| 运维监控、数据清洗与存储回收 | 查看组件探针、告警、指标与入库阶段 | `http://localhost:8000/manage` |
+| 独立检索接口 | 纯检索不生成，返回结构化片段与得分 | `POST /api/retrieve` |
+| 在业务系统里嵌入问答 | 调用问答接口，支持流式输出与会话持久化 | `POST /api/ask`、`POST /api/ask/stream` |
+| 接入远程 Agent / IDE | MCP Streamable HTTP（JSON-RPC 2.0） | `POST /mcp` |
 | 自研 Agent 需要查资料 | 直接 import，或用 function calling | `pcb_rag.engine.KnowledgeBase` |
 | 多个团队共用一个库 | 打开租户 / 角色权限 | `ACL_ENABLED=1` |
 
@@ -105,7 +107,7 @@ RERANK_API_KEY=xxxx
 RERANK_API_MODEL=jina-reranker-v2-base-multilingual
 
 # 服务口令：不设置或用占位值 change-me 时，服务拒绝启动
-DIFY_API_TOKEN=换成一串随机字符
+RAG_API_TOKEN=换成一串随机字符
 ```
 
 想用本地模型或混搭，见 [选择模型后端](#选择模型后端)。
@@ -169,19 +171,19 @@ Altium Designer 中如何处理高速差分线等长？
 | 多轮对话 | 自动带上最近 6 轮问答，后续问题可以说"它"、"上面那个" |
 | 状态指示 | 顶栏显示索引、词法索引、精排是否就绪 |
 
-第一次提问如果提示 401，点右上角「设置」，填入 `.env` 里的 `DIFY_API_TOKEN`。口令只存在你的浏览器里。
+第一次提问如果提示 401，点右上角「凭据」，填入 `.env` 里的 `RAG_API_TOKEN`（与 `/manage` 管理页共享浏览器本地存储，保存后经 `/health/detail` 实时校验）。
 
-管理页在 `/manage`。可以查看已发布和待发布的版本、每个文档的处理阶段和失败原因，也可以重试失败的入库。开了权限控制时，管理操作需要管理员身份。
+运维管理台在 `/manage`。集成了 9 项组件健康探针、实时并发与错误率监控、主动告警、Prometheus 导出、文档阶段清单、输入数据清洗预览、存储清理与图谱证据定位。开了权限控制时，管理操作需要管理员身份。
 
 ### HTTP API
 
-所有业务接口都要带 `Authorization: Bearer <DIFY_API_TOKEN>`。完整的交互式文档在 `http://localhost:8000/docs`。
+所有业务接口都要带 `Authorization: Bearer <RAG_API_TOKEN>`。完整的交互式文档在 `http://localhost:8000/docs`。
 
 **问答：**
 
 ```bash
 curl -X POST http://localhost:8000/api/ask \
-  -H "Authorization: Bearer $DIFY_API_TOKEN" \
+  -H "Authorization: Bearer $RAG_API_TOKEN" \
   -H "Content-Type: application/json" \
   -d '{"query": "4 层 PCB 的阻抗控制需要关注哪些参数？", "top_k": 5}'
 ```
@@ -205,31 +207,34 @@ curl -X POST http://localhost:8000/api/ask \
 
 | 接口 | 用途 |
 | --- | --- |
-| `POST /api/ask` | 检索 + 生成答案，可传对话历史 |
-| `POST /api/ask/stream` | 流式问答（SSE）：先推证据，再逐段推答案 |
-| `POST /api/ask/plain` | 只返回纯文本答案，适合 Dify 工作流 |
+| `POST /api/retrieve` | 独立标准检索接口，只检索不生成 |
+| `POST /api/ask` | 检索 + 生成答案，支持 `session_id` / `chat_history` / `use_self_rag` |
+| `POST /api/ask/stream` | 流式问答（SSE）：支持 `session_id` 与 `use_self_rag`，先推证据再逐段推答案 |
+| `POST /api/ask/plain` | 只返回纯文本答案，适合脚本与工作流直接消费 |
 | `POST /api/chat` | 服务端记住会话的问答，返回 `session_id` |
 | `POST /api/chat/plain` | 同上，只返回纯文本 |
-| `POST /retrieval` | Dify 外部知识库接口，只检索不生成 |
 | `POST /api/session/create`、`GET /api/sessions` | 创建、列出会话 |
 | `GET /api/session/{id}`、`DELETE /api/session/{id}` | 查看、删除会话 |
 | `GET /api/admin/status`、`GET /api/admin/documents` | 查看发布版本和文档处理状态 |
 | `POST /api/admin/retry` | 重试未完成的入库 |
+| `GET /api/admin/monitoring`、`GET /api/admin/monitoring/traces` | 全链路状态监控聚合快照（支持 `?probe=1`）与慢/错追踪查询 |
+| `POST /api/admin/cleaning/preview` | 输入数据清洗框架只读试洗与语料体检 |
+| `GET /api/admin/cleanup/preview`、`POST /api/admin/cleanup` | 存储清理与版本回收预览/执行 |
 | `GET /api/graph/neighbors` | 查看某个实体的图谱关系（需开启 GraphRAG） |
-| `GET /health` | 健康检查，给负载均衡和探针用，不需要口令 |
-| `GET /health/detail` | 完整配置摘要，需要口令 |
-| `GET /metrics` | 请求计数和延迟分位（p50 / p95 / p99） |
+| `GET /health`、`GET /health/live`、`GET /health/ready` | 公共健康检查、K8s 存活探针与就绪探针（未就绪返回 503） |
+| `GET /health/detail` | 鉴权健康明细（整体健康级别、告警数、并发与能力矩阵） |
+| `GET /metrics`、`GET /metrics/prometheus` | 请求计数、延迟分位（p50 / p95 / p99）与标准 Prometheus 抓取端点 |
 
-### 接入 Dify
+### MCP 远程协议接入
 
-先启动服务（`bash scripts/serve_api.sh`），再在 Dify 的「外部知识库」里填：
+启动服务（`pcb-rag-api` 或 `bash scripts/serve_api.sh`）后，可直接作为无状态 MCP Streamable HTTP 服务端接入 Claude Code、Cursor、Codex CLI、Antigravity 等客户端：
 
 | 配置项 | 值 |
 | --- | --- |
-| URL | `http://<你的服务器地址>:8000/retrieval` |
-| API Key | `Bearer <你的 DIFY_API_TOKEN>` |
+| Endpoint | `http://<你的服务器地址>:8000/mcp` |
+| Authorization | `Bearer <你的 RAG_API_TOKEN>` |
 
-想让 Dify 直接拿到生成好的答案，可以在工作流里用 HTTP 节点调 `/api/ask/plain`。详细步骤见 [Dify 接入指南](docs/DIFY_INTEGRATION_GUIDE.md)。
+详细接口契约与状态监控说明见 [API 与状态监控指南](docs/API_AND_MONITORING.md)。
 
 ### 在 Python / Agent 里调用
 
@@ -374,7 +379,7 @@ RERANK_BACKEND=qwen3reranker
 
 | 项目 | 要求 |
 | --- | --- |
-| 服务口令 | 必须设置 `DIFY_API_TOKEN`，不能是 `change-me`，否则服务拒绝启动 |
+| 服务口令 | 必须设置 `RAG_API_TOKEN`，不能是 `change-me`，否则服务拒绝启动 |
 | 跨域 | `CORS_ALLOW_ORIGINS` 默认为空。只有浏览器要直连时，才按来源白名单配置 |
 | 身份头 | `ACL_TRUST_HEADERS` 保持 `0`。打开后任何人都能自称管理员读全库。只有网关会剥离客户端同名头时才开，并同时设 `ACL_TRUST_HEADERS_ACK=1` |
 | 用户身份 | 多租户场景用 `AUTH_TOKEN_PRINCIPALS_FILE` 把口令映射到用户、租户、角色 |
@@ -503,7 +508,7 @@ RERANK_BACKEND=qwen3reranker
 
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
-| `DIFY_API_TOKEN` | 无（**未设置时服务拒绝启动**） | 业务接口鉴权口令；占位值 `change-me` 同样会被拒绝 |
+| `RAG_API_TOKEN` | 无（**未设置时服务拒绝启动**） | 业务接口鉴权口令；占位值 `change-me` 同样会被拒绝（过渡兼容旧变量 `DIFY_API_TOKEN`） |
 | `CORS_ALLOW_ORIGINS` | 空（不下发跨域头） | 允许跨域的来源白名单，逗号分隔；需要浏览器直连时才配置 |
 | `API_PORT` | `8000` | API 服务端口 |
 | `SELF_RAG_ENABLED` | `0` | 是否启用 Agentic RAG 迭代检索 |
@@ -649,7 +654,7 @@ Milvus 首次启动约需 1-2 分钟，可用 `python scripts/check_env.py` 确�
 <details>
 <summary>服务启动时报缺少配置？</summary>
 
-- `DIFY_API_TOKEN` 没设置或是 `change-me`：服务会拒绝启动
+- `RAG_API_TOKEN` 没设置或是 `change-me`：服务会拒绝启动
 - `LLM_BACKEND=api`：需要 `LLM_BASE_URL` 与 `LLM_MODEL`
 - `EMBED_BACKEND=api`：需要 `EMBED_MODEL`（`EMBED_BASE_URL` 留空时自动复用 `LLM_BASE_URL`）
 - `RERANK_BACKEND=api`：需要 `RERANK_API_URL`
@@ -661,7 +666,7 @@ Milvus 首次启动约需 1-2 分钟，可用 `python scripts/check_env.py` 确�
 <details>
 <summary>网页提问返回 401？</summary>
 
-点右上角「设置」，填入 `.env` 里的 `DIFY_API_TOKEN`。调 API 时，请求头要带 `Authorization: Bearer <DIFY_API_TOKEN>`。
+点右上角「凭据」，填入 `.env` 里的 `RAG_API_TOKEN`。调 API 时，请求头要带 `Authorization: Bearer <RAG_API_TOKEN>`。
 
 </details>
 
@@ -704,7 +709,7 @@ Milvus 首次启动约需 1-2 分钟，可用 `python scripts/check_env.py` 确�
 | --- | --- |
 | [原理与设计](docs/ARCHITECTURE.md) | 亮点、架构图、检索各阶段、已知问题、修复记录 |
 | [配置指南](docs/CONFIGURATION_GUIDE.md) | 全部配置项的详细说明 |
-| [Dify 接入指南](docs/DIFY_INTEGRATION_GUIDE.md) | 在 Dify 里接入的完整步骤 |
+| [API 与状态监控指南](docs/API_AND_MONITORING.md) | 独立 HTTP API、MCP、K8s 探针、Prometheus 与主动告警说明 |
 | [Web 界面说明](docs/WEB_UI.md) | 问答页与管理页 |
 | [WSL 运行说明](docs/WSL_API.md) | 在 Windows 上通过 WSL 启动、停止服务 |
 | [安装说明](docs/SETUP.md) | 环境安装细节 |

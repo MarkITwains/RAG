@@ -6,7 +6,7 @@
 但下面这些**直接运行**的方式不会加载 ``.env``：
 
 - ``python -m pcb_rag.ingest`` / ``python -m pcb_rag.query``
-- ``uvicorn pcb_rag.dify_external_api:app``
+- ``uvicorn pcb_rag.api_server:app`` / ``pcb-rag-api``
 - ``python eval/evaluate_recall.py`` / ``python eval/evaluate.py``
 
 结果是「明明在 ``.env`` 里填了 API Key，却报缺少配置」。本模块提供一个最小实现，

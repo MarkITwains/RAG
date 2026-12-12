@@ -269,7 +269,29 @@ def build_embed_model(model: Optional[str] = None, *, backend: Optional[str] = N
             "max_retries": 0,
             "timeout": 120.0,
         }
-        provider = resolve_embedding_provider(EMBED_API_PROVIDER, EMBED_BASE_URL)
+        provider = resolve_embedding_provider(EMBED_API_PROVIDER, EMBED_BASE_URL, model_name)
+        if provider == "voyage_context":
+            from pcb_rag.contextual_embeddings import VoyageContextEmbedding
+
+            return VoyageContextEmbedding(
+                model_name=model_name,
+                api_base=EMBED_BASE_URL,
+                api_key=EMBED_API_KEY or _PLACEHOLDER_KEY,
+                output_dimension=EMBED_DIM or 1024,
+                embed_batch_size=EMBED_BATCH_SIZE,
+            )
+        if provider == "jina":
+            from pcb_rag.contextual_embeddings import JinaV4Embedding
+
+            late = os.getenv("EMBED_LATE_CHUNKING", "1").strip().lower() not in {"0", "false", "no", "off"}
+            return JinaV4Embedding(
+                model_name=model_name,
+                api_base=EMBED_BASE_URL,
+                api_key=EMBED_API_KEY or _PLACEHOLDER_KEY,
+                dimensions=EMBED_DIM,
+                late_chunking=late,
+                embed_batch_size=EMBED_BATCH_SIZE,
+            )
         if provider == "nvidia":
             from pcb_rag.nvidia_embeddings import NvidiaApiEmbedding
 
@@ -375,15 +397,22 @@ class ApiReranker(BaseNodePostprocessor):
     max_candidates: int = Field(default=50, ge=1, description="实际送入 API 的候选上限")
     max_document_chars: int = Field(default=1200, ge=1)
     max_query_chars: int = Field(default=1000, ge=1)
+    instruction: str = Field(default="", description="可选指令前缀（适配 Reasoning Reranker 如 Qwen3-Reranker / Jina v3）")
 
     @classmethod
     def class_name(cls) -> str:
         return "ApiReranker"
 
+    def _effective_query(self, query: str) -> str:
+        inst = (self.instruction or "").strip()
+        if not inst:
+            return query
+        return f"Instruct: {inst}\nQuery: {query}"
+
     def _wire_payload(self, query: str, documents: Sequence[str], wanted: int) -> dict[str, Any]:
         """Build the provider-specific request body (Jina / 硅基流动 / DashScope 兼容)."""
         payload: dict[str, Any] = {
-            "query": query,
+            "query": self._effective_query(query),
             "documents": list(documents),
             "top_n": wanted,
             "return_documents": False,
@@ -597,22 +626,52 @@ class NvidiaApiReranker(ApiReranker):
         return scores
 
 
-def resolve_rerank_provider(setting: str, api_url: str) -> str:
-    """判定 rerank 线路格式（``auto`` / ``openai`` / ``nvidia``）。
+class VoyageApiReranker(ApiReranker):
+    """Voyage AI ``/v1/rerank``（如 ``rerank-2.5`` / ``rerank-3`` 长上下文 32K 精排）适配器。
 
-    自动识别同时要求官方域名与 ``/reranking`` 路径后缀，避免伪造域名被误判。
-    自建 NIM 网关请显式设置 ``RERANK_API_PROVIDER=nvidia``。
+    与通用 OpenAI/Jina ``/rerank`` 的差异：
+    - 裁剪参数名为 ``top_k``（而非 ``top_n``）；
+    - 支持 ``truncation=True`` 自动安全截断超长文档；
+    - 返回结构为 ``{"data": [{"index": 0, "relevance_score": 0.92}, ...]}``。
+    """
+
+    truncation: bool = Field(default=True)
+
+    @classmethod
+    def class_name(cls) -> str:
+        return "VoyageApiReranker"
+
+    def _wire_payload(self, query: str, documents: Sequence[str], wanted: int) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "query": self._effective_query(query),
+            "documents": list(documents),
+            "top_k": wanted,
+            "return_documents": False,
+            "truncation": self.truncation,
+        }
+        if self.model:
+            payload["model"] = self.model
+        return payload
+
+
+def resolve_rerank_provider(setting: str, api_url: str) -> str:
+    """判定 rerank 线路格式（``auto`` / ``openai`` / ``nvidia`` / ``voyage``）。
+
+    自动识别同时要求官方域名与路径特征，避免伪造域名被误判。
+    自建网关请显式设置 ``RERANK_API_PROVIDER``。
     """
 
     provider = setting.strip().lower()
-    if provider not in {"auto", "openai", "nvidia"}:
-        raise ValueError("RERANK_API_PROVIDER must be auto, openai, or nvidia")
+    if provider not in {"auto", "openai", "nvidia", "voyage"}:
+        raise ValueError("RERANK_API_PROVIDER must be auto, openai, nvidia, or voyage")
     if provider != "auto":
         return provider
     parts = urlsplit(api_url)
     host = (parts.hostname or "").lower()
     if host in {"ai.api.nvidia.com", "integrate.api.nvidia.com"} and parts.path.rstrip("/").endswith("/reranking"):
         return "nvidia"
+    if host == "api.voyageai.com":
+        return "voyage"
     return "openai"
 
 
@@ -622,7 +681,7 @@ def build_api_reranker(top_n: int) -> ApiReranker:
     if not RERANK_API_URL:
         raise RuntimeError(
             "RERANK_BACKEND=api 需要配置 RERANK_API_URL"
-            "（例如 https://api.jina.ai/v1/rerank，或 NIM 的 "
+            "（例如 https://api.jina.ai/v1/rerank，https://api.voyageai.com/v1/rerank，或 NIM 的 "
             "https://ai.api.nvidia.com/v1/retrieval/nvidia/nemotron-3.5-rerank-8b/reranking）"
         )
     common: dict[str, Any] = {
@@ -634,9 +693,13 @@ def build_api_reranker(top_n: int) -> ApiReranker:
         "max_candidates": int(os.getenv("RERANK_MAX_CANDIDATES", "50")),
         "max_document_chars": int(os.getenv("RERANK_MAX_DOCUMENT_CHARS", "1200")),
         "max_query_chars": int(os.getenv("RERANK_MAX_QUERY_CHARS", "1000")),
+        "instruction": os.getenv("RERANK_INSTRUCTION", "").strip(),
     }
-    if resolve_rerank_provider(RERANK_API_PROVIDER, RERANK_API_URL) == "nvidia":
+    provider = resolve_rerank_provider(RERANK_API_PROVIDER, RERANK_API_URL)
+    if provider == "nvidia":
         return NvidiaApiReranker(**common, truncate=RERANK_TRUNCATE)
+    if provider == "voyage":
+        return VoyageApiReranker(**common)
     return ApiReranker(**common)
 
 
@@ -646,7 +709,11 @@ def build_api_reranker(top_n: int) -> ApiReranker:
 def describe_backends() -> dict:
     """返回当前后端配置摘要，便于启动日志与 ``/health`` 展示。"""
 
-    embed_provider = resolve_embedding_provider(EMBED_API_PROVIDER, EMBED_BASE_URL) if EMBED_BACKEND == "api" else "local"
+    embed_provider = (
+        resolve_embedding_provider(EMBED_API_PROVIDER, EMBED_BASE_URL, EMBED_MODEL)
+        if EMBED_BACKEND == "api"
+        else "local"
+    )
     rerank_backend = os.getenv("RERANK_BACKEND", "qwen3reranker").strip().lower()
     rerank_provider = (
         resolve_rerank_provider(RERANK_API_PROVIDER, RERANK_API_URL) if rerank_backend == "api" and RERANK_API_URL else None

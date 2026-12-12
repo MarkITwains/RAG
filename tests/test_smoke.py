@@ -19,13 +19,14 @@ PURE_LOGIC_MODULES = [
     # （曾经的教训：同一套 RRF 在仓库里长出了好几份实现，而一份都测不到）
     "pcb_rag.fusion",
     "pcb_rag.incremental",
+    "pcb_rag.monitoring",
 ]
 
 HEAVY_MODULES = [
     "api_clients.py",
     "ingest.py",
     "query.py",
-    "dify_external_api.py",
+    "api_server.py",
 ]
 
 

@@ -1509,7 +1509,7 @@ def hybrid_query_enhance(query: str, llm=None, prefer_hyde: bool = True) -> tupl
 
 
 # 融合实现已下沉到 pcb_rag/fusion.py（纯逻辑、无重型依赖、可单测）。
-# 这里保留原名字作为薄封装：dify_external_api / evaluate_recall / tests 都在按
+# 这里保留原名字作为薄封装：api_server / evaluate_recall / tests 都在按
 # 旧名字导入，改名会造成无谓的破坏；同时确保"仓库里只有一份 RRF"。
 def _node_id_key(node: NodeWithScore) -> str:
     return fusion.node_id_key(node)
@@ -1524,7 +1524,7 @@ def _weighted_rrf_fuse_three_routes(
     """加权三路 RRF 融合（实现见 :mod:`pcb_rag.fusion`）。
 
     ``rrf_k`` 的默认值保持 60 只是为了和 :mod:`pcb_rag.fusion` 一致；
-    线上两处调用点（query.py 主流程 / dify）都显式传 ``FUSION_RRF_K``（默认 40），
+    线上两处调用点（query.py 主流程 / api_server）都显式传 ``FUSION_RRF_K``（默认 40），
     因此 CLI 与 API 的实际取值是 40，签名默认值不参与线上路径。
 
     ``FUSION_QUOTA_ENABLED=1``（默认）时走配额制：先按 ``FUSION_MIN_PER_ROUTE``
@@ -1816,11 +1816,13 @@ SELF_RAG_REWRITE_PROMPT = """基于以下信息，生成一个新的检索查询
 新检索查询："""
 
 
-def extract_citations(answer: str, retrieved_docs) -> list[dict]:
+def extract_citations(answer: str, retrieved_docs, *, verify: Optional[bool] = None, llm=None) -> list[dict]:
     """Resolve explicit citations against final evidence, never original ranks."""
     from pcb_rag.evidence import EvidenceBundle
+
     bundle = retrieved_docs if isinstance(retrieved_docs, EvidenceBundle) else build_context_bundle(retrieved_docs)
-    return bundle.citations(answer)
+    do_verify = env_bool("CITATION_VERIFY_ENABLED", True) if verify is None else bool(verify)
+    return bundle.citations(answer, verify=do_verify, llm=llm)
 
 
 def _doc_dedupe(retrieved_docs: list) -> list:
@@ -1957,11 +1959,46 @@ def generate_answer_with_citation(query: str, retrieved_docs: list, llm=None, *,
     else:
         from pcb_rag.runtime import request_scope, run_stage
         with request_scope(float(os.getenv("RAG_REQUEST_TIMEOUT", "120"))):
-            response = run_stage("generation", model_complete, llm, request.prompt)
+            response = run_stage(
+                "generation",
+                model_complete,
+                llm,
+                request.prompt,
+                system_prompt=request.system_prompt,
+                user_prompt=request.user_prompt,
+            )
         answer = response.text if hasattr(response, 'text') else str(response)
+    verify_citations = env_bool("CITATION_VERIFY_ENABLED", True)
+    auto_repair = env_bool("CITATION_AUTO_REPAIR", True)
+    rewrite_contradictions = env_bool("CITATION_REWRITE_CONTRADICTIONS", False)
+    verify_llm = llm if (verify_citations and env_bool("CITATION_VERIFY_LLM", False)) else None
+    repaired_citations = []
+    citation_summary = {}
+    contradiction_rewritten = False
+    if CITATION_ENABLED and verify_citations and bundle.entries:
+        from pcb_rag.citation_verify import apply_citation_guard
+
+        guard = apply_citation_guard(
+            answer,
+            bundle.entries,
+            llm=llm,
+            verify_llm=verify_llm,
+            auto_repair=auto_repair,
+            rewrite_contradictions=rewrite_contradictions,
+        )
+        answer = guard["answer"]
+        repaired_citations = guard["repaired_citations"]
+        citation_summary = guard["report"]["summary"]
+        contradiction_rewritten = guard["contradiction_rewritten"]
+        citations = bundle.citations(answer, verify=True, llm=verify_llm)
+    else:
+        citations = bundle.citations(answer) if CITATION_ENABLED else []
     return {
-        'answer': answer, 'citations': bundle.citations(answer) if CITATION_ENABLED else [],
+        'answer': answer, 'citations': citations,
         'invalid_citations': bundle.invalid_citations(answer),
+        'citation_repairs': repaired_citations,
+        'citation_verification': citation_summary,
+        'contradiction_rewritten': contradiction_rewritten,
         'sources': [info['source_path'] for info in bundle.sources],
         'evidence_bundle': bundle,
         'context_info': {
@@ -2326,9 +2363,24 @@ def _self_rag_query_impl(
             print(f"[Agentic-RAG] 补充查询: {current_query[:80]}")
 
     def generate_and_evaluate():
+        from pcb_rag.citation_verify import verify_answer_citations
+
         result = generate_answer_with_citation(query, all_docs, llm)
         evaluation = self_rag_evaluate(query, result["answer"], result["evidence_bundle"].nodes, llm)
         score = float(evaluation.get("overall", 0) or 0)
+        # 确定性工程引文核验联动：数值/比较符/标准版本矛盾不靠 LLM 盲打分放过
+        if result["evidence_bundle"].entries:
+            cite_report = verify_answer_citations(result["answer"], result["evidence_bundle"].entries, llm=None)
+            evaluation["citation_verification"] = cite_report["summary"]
+            contradicted = [c for c in cite_report["claims"] if c["support_status"] == "contradicted"]
+            if contradicted:
+                score = min(score, 2.0)
+                evaluation["overall"] = score
+                evaluation["needs_more_retrieval"] = True
+                reasons = "; ".join(c["reason"] for c in contradicted[:3])
+                evaluation["reason"] = (str(evaluation.get("reason") or "") + f" [引文矛盾: {reasons}]").strip()
+                if not evaluation.get("retrieval_suggestion"):
+                    evaluation["retrieval_suggestion"] = f"{query} {contradicted[0]['claim'][:60]}"
         history.append({
             "iteration": len(history) + 1,
             "phase": "evaluate",

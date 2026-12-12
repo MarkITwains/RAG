@@ -80,6 +80,7 @@ __all__ = [
     "observe",
     "record_event",
     "reset_metrics",
+    "rotate_trace_log",
     "span",
     "timer",
     "trace_context",
@@ -274,6 +275,48 @@ class _Tracer:
     def flush(self) -> None:
         with self._lock:
             self._flush_locked()
+
+    def rotate_log(
+        self,
+        *,
+        path: Optional[str] = None,
+        max_bytes: int = 50 * 1024 * 1024,
+        max_age_days: float = 14.0,
+        dry_run: bool = False,
+        now: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """在持锁刷盘后按体积与保留天数安全裁剪 JSONL 日志（原子替换，不中断写入）。"""
+        from pcb_rag.cleanup import cleanup_jsonl_log
+
+        target = os.path.abspath(path or TRACE_LOG_PATH)
+        with self._lock:
+            if not dry_run:
+                self._flush_locked()
+            return cleanup_jsonl_log(
+                target,
+                max_bytes=max_bytes,
+                max_age_days=max_age_days,
+                dry_run=dry_run,
+                now=now,
+            )
+
+
+def rotate_trace_log(
+    *,
+    path: Optional[str] = None,
+    max_bytes: int = 50 * 1024 * 1024,
+    max_age_days: float = 14.0,
+    dry_run: bool = False,
+    now: Optional[float] = None,
+) -> Dict[str, Any]:
+    """裁剪 ``traces.jsonl``，保留最新且在保留期与体积上限内的记录。"""
+    return _tracer.rotate_log(
+        path=path,
+        max_bytes=max_bytes,
+        max_age_days=max_age_days,
+        dry_run=dry_run,
+        now=now,
+    )
 
 
 _tracer = _Tracer()

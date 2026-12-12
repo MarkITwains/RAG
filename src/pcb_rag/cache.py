@@ -56,7 +56,7 @@ def _warn_unscoped_once() -> None:
 
     默认值设计得再安全，只要"忘记传"是静默的，就一定会有人忘记 —— 让它在日志里
     可见，是把静默风险变成可观测问题的第一步。生产代码请显式传 scope
-    （见 dify_external_api._cache_scope_for_principal）。
+    （见 api_server._cache_scope_for_principal）。
     """
     global _unscoped_warned
     if _unscoped_warned:
@@ -243,6 +243,35 @@ class SemanticCache:
             self._store.clear()
             return n
 
+    def purge_expired(self, *, now: Optional[float] = None, dry_run: bool = False) -> int:
+        """主动清理所有已超过 TTL 的缓存条目，返回清理（或可清理）条数。"""
+        if self._ttl <= 0:
+            return 0
+        ts = time.time() if now is None else float(now)
+        with self._lock:
+            expired = [k for k, e in self._store.items() if self._is_expired(e, ts)]
+            if not dry_run:
+                for k in expired:
+                    self._store.pop(k, None)
+            return len(expired)
+
+    def purge_stale_revisions(self, active_revision: str, *, dry_run: bool = False) -> int:
+        """清理 scope 中绑定到旧 ``revision=<old>`` 的缓存条目，避免切版后死条目占内存。"""
+        rev = (active_revision or "").strip()
+        if not rev:
+            return 0
+        expected_marker = f"|revision={rev}|"
+        with self._lock:
+            stale = [
+                k
+                for k, e in self._store.items()
+                if "|revision=" in e.scope and expected_marker not in e.scope
+            ]
+            if not dry_run:
+                for k in stale:
+                    self._store.pop(k, None)
+            return len(stale)
+
     # ------------------------------------------------------------------ 统计
     def stats(self) -> dict:
         with self._lock:
@@ -281,6 +310,32 @@ def all_cache_stats() -> dict:
     """汇总所有缓存实例的统计信息（供 /health 展示）。"""
     with _caches_lock:
         return {name: cache.stats() for name, cache in _caches.items()}
+
+
+def purge_all_caches(
+    *,
+    active_revision: Optional[str] = None,
+    dry_run: bool = False,
+    now: Optional[float] = None,
+) -> dict:
+    """对全部全局语义缓存实例执行过期项与旧版本项清理。"""
+    with _caches_lock:
+        items = list(_caches.items())
+    expired_total = 0
+    stale_total = 0
+    by_cache: dict[str, dict[str, int]] = {}
+    for name, cache in items:
+        exp = cache.purge_expired(now=now, dry_run=dry_run)
+        stale = cache.purge_stale_revisions(active_revision, dry_run=dry_run) if active_revision else 0
+        expired_total += exp
+        stale_total += stale
+        by_cache[name] = {"expired": exp, "stale_revision": stale}
+    return {
+        "expired": expired_total,
+        "stale_revision": stale_total,
+        "total": expired_total + stale_total,
+        "by_cache": by_cache,
+    }
 
 
 def embed_query_for_cache(query: str) -> Optional[list[float]]:

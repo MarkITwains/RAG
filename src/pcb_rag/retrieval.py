@@ -35,15 +35,35 @@ def _key(item):
     return str(getattr(node, "node_id", None) or getattr(node, "id_", None) or id(node))
 
 
+def _resolve_vector_store(state: dict[str, Any]) -> Any:
+    """Resolve the Milvus vector store from ``state['store']`` or ``state['index']``."""
+    store = state.get("store")
+    if store is not None:
+        return store
+    index = state.get("index")
+    storage_ctx = getattr(index, "storage_context", None)
+    return getattr(storage_ctx, "vector_store", None)
+
+
 @dataclass(frozen=True)
 class PipelineConfig:
     recall_k: int = 200
     rerank_top_n: int = 10
     rerank_enabled: bool = True
     lexical_enabled: bool = True
+    lexical_backend: str = "local"
+    milvus_hybrid_rpc: bool = False
     graph_enabled: bool = False
     graph_top_k: int = 5
     graph_weight: float = 0.35
+    toc_enabled: bool = False
+    toc_top_k: int = 6
+    toc_weight: float = 0.45
+    crag_enabled: bool = False
+    multivector_enabled: bool = False
+    multivector_collection: str = ""
+    multivector_top_k: int = 8
+    multivector_weight: float = 0.5
     routing: bool = True
     hyde: bool = False
     query2doc: bool = False
@@ -113,6 +133,20 @@ class PipelineConfig:
         values.update(
             timeout=float(os.getenv("RAG_REQUEST_TIMEOUT", "120")),
             expand_max_extra=int(os.getenv("CHUNK_EXPAND_MAX_EXTRA", "5")),
+            lexical_backend=os.getenv("LEXICAL_BACKEND", "local").strip().lower() or "local",
+            milvus_hybrid_rpc=os.getenv("MILVUS_HYBRID_RPC", "0").strip().lower()
+            not in {"", "0", "false", "no", "off"},
+            toc_enabled=os.getenv("TOC_TREE_ENABLED", "0").strip().lower()
+            not in {"", "0", "false", "no", "off"},
+            toc_top_k=int(os.getenv("TOC_TREE_TOP_K", "6")),
+            toc_weight=float(os.getenv("TOC_TREE_WEIGHT", "0.45")),
+            crag_enabled=os.getenv("CRAG_ENABLED", "0").strip().lower()
+            not in {"", "0", "false", "no", "off"},
+            multivector_enabled=os.getenv("MULTIVECTOR_ENABLED", "0").strip().lower()
+            not in {"", "0", "false", "no", "off"},
+            multivector_collection=os.getenv("MULTIVECTOR_COLLECTION", "").strip(),
+            multivector_top_k=int(os.getenv("MULTIVECTOR_TOP_K", "8")),
+            multivector_weight=float(os.getenv("MULTIVECTOR_WEIGHT", "0.5")),
         )
         raw_quotas = str(getattr(q, "FUSION_QUOTAS_RAW", ""))
         if raw_quotas:
@@ -205,6 +239,7 @@ class RetrievalPipeline:
             )
             self.state.update(
                 index=index,
+                store=_resolve_vector_store({"index": index}),
                 llm=llm,
                 embed_model=getattr(index, "_embed_model", None),
                 recall_k=self.config.recall_k,
@@ -242,6 +277,17 @@ class RetrievalPipeline:
                 nodes = read_nodes(artifacts["chunks"])
                 updated["source_nodes"] = {node.id_: node for node in nodes}
                 updated["bm25_index"] = build_lexical(nodes) if self.config.lexical_enabled else None
+            if artifacts.get("toc_tree"):
+                from pcb_rag.toc_tree import TocTreeIndex
+
+                updated["toc_tree"] = TocTreeIndex.load(artifacts["toc_tree"])
+            elif artifacts.get("chunks") and self.config.toc_enabled:
+                from pcb_rag.toc_tree import build_toc_tree_from_nodes
+
+                updated["toc_tree"] = build_toc_tree_from_nodes(
+                    list(updated.get("source_nodes", {}).values()),
+                    revision=revision,
+                )
             if active.get("collection") and active["collection"] != updated.get("collection", self.config.collection):
                 from pcb_rag.query import build_index
 
@@ -251,6 +297,9 @@ class RetrievalPipeline:
                     collection=active["collection"],
                     embed_model=updated.get("embed_model"),
                 )
+                updated["store"] = _resolve_vector_store({"index": updated["index"]})
+            elif updated.get("store") is None and updated.get("index") is not None:
+                updated["store"] = _resolve_vector_store({"index": updated["index"]})
             updated["collection"] = active.get("collection", self.config.collection)
             if self.config.graph_enabled:
                 path = artifacts.get("graph") or GRAPH_PATH
@@ -347,15 +396,36 @@ class RetrievalPipeline:
         vector = state["index"].as_retriever(
             similarity_top_k=cfg.dense_top_k if cfg.multipath else cfg.recall_k, filters=filters
         )
-        lexical = (
-            q.LocalBM25Retriever(
+        lexical_k = cfg.sparse_top_k if cfg.multipath else cfg.recall_k
+        lexical = None
+        native_hybrid_client = None
+        native_hybrid_collection = ""
+        if cfg.lexical_backend in {"milvus_bm25", "milvus_hybrid", "auto"}:
+            store = _resolve_vector_store(state)
+            client = getattr(store, "client", None)
+            collection_name = getattr(store, "collection_name", None) or state.get("collection") or cfg.collection
+            if client is not None:
+                from pcb_rag.milvus_hybrid import MilvusBM25Retriever, has_native_bm25_support
+
+                if has_native_bm25_support(client, collection_name):
+                    native_hybrid_client = client
+                    native_hybrid_collection = collection_name
+                    lexical = MilvusBM25Retriever(
+                        client,
+                        collection_name,
+                        similarity_top_k=lexical_k,
+                        filters=filters,
+                    )
+                elif cfg.lexical_backend in {"milvus_bm25", "milvus_hybrid"}:
+                    control.degraded.append("milvus_bm25_unavailable")
+            elif cfg.lexical_backend in {"milvus_bm25", "milvus_hybrid"}:
+                control.degraded.append("milvus_bm25_unavailable")
+        if lexical is None and cfg.lexical_backend not in {"milvus_bm25", "milvus_hybrid"} and state.get("bm25_index"):
+            lexical = q.LocalBM25Retriever(
                 state["bm25_index"],
-                similarity_top_k=cfg.sparse_top_k if cfg.multipath else cfg.recall_k,
+                similarity_top_k=lexical_k,
                 filters=filters,
             )
-            if state.get("bm25_index")
-            else None
-        )
 
         def submit(name, weight, function, *args):
             started = time.monotonic()
@@ -366,7 +436,34 @@ class RetrievalPipeline:
                 control.degraded.append(name + "_failed:" + type(error).__name__)
 
         multipath = cfg.multipath and lexical is not None and cfg.mode == "production"
-        if multipath:
+        use_milvus_hybrid_rpc = (
+            not multipath
+            and cfg.mode == "production"
+            and cfg.lexical_enabled
+            and (cfg.lexical_backend == "milvus_hybrid" or cfg.milvus_hybrid_rpc)
+            and native_hybrid_client is not None
+            and state.get("embed_model") is not None
+            and len(queries) == 1
+        )
+        if use_milvus_hybrid_rpc:
+            from pcb_rag.milvus_hybrid import MilvusHybridRetriever
+
+            hybrid_retriever = MilvusHybridRetriever(
+                native_hybrid_client,
+                native_hybrid_collection,
+                state["embed_model"],
+                similarity_top_k=cfg.recall_k,
+                dense_top_k=cfg.dense_top_k,
+                sparse_top_k=cfg.sparse_top_k,
+                filters=filters,
+                ranker="rrf",
+                rrf_k=cfg.rrf_k,
+                weights=weights,
+                dense_field=os.getenv("MILVUS_EMBEDDING_FIELD", "embedding"),
+            )
+            submit("milvus_hybrid", 1.0, hybrid_retriever.retrieve, queries[0])
+            control.routes["bm25"] = "merged_into_milvus_hybrid"
+        elif multipath:
             retriever = q.MultiPathRetriever(
                 dense_retriever=vector,
                 sparse_retriever=lexical,
@@ -391,14 +488,14 @@ class RetrievalPipeline:
         elif cfg.mode != "bm25":
             for index, value in enumerate(queries):
                 submit(f"vector:{index}", float(weights[0]), vector.retrieve, value)
-        if not multipath and cfg.lexical_enabled and cfg.mode != "vector":
+        if not use_milvus_hybrid_rpc and not multipath and cfg.lexical_enabled and cfg.mode != "vector":
             if lexical:
                 for index, value in enumerate(lexical_queries):
                     submit(f"bm25:{index}", float(weights[1]), lexical.retrieve, value)
             else:
                 control.routes["bm25"] = "unavailable"
                 control.degraded.append("lexical_index_missing")
-        elif not multipath:
+        elif not use_milvus_hybrid_rpc and not multipath:
             control.routes["bm25"] = "disabled"
         if cfg.graph_enabled:
             graph = state.get("graph_retriever")
@@ -420,6 +517,60 @@ class RetrievalPipeline:
                 control.degraded.append("graph_unavailable")
         else:
             control.routes["graph"] = "disabled"
+        if cfg.toc_enabled:
+            toc_tree = state.get("toc_tree")
+            if toc_tree is not None and not toc_tree.is_empty:
+                toc_llm = (
+                    self.llm
+                    if os.getenv("TOC_TREE_LLM_NAV", "0").strip().lower() not in {"", "0", "false", "no", "off"}
+                    else None
+                )
+
+                def toc_candidates():
+                    return toc_tree.retrieve_sources(
+                        clean,
+                        lambda ids: self._fetch(ids, state),
+                        top_k=cfg.toc_top_k,
+                        allowed=lambda nodes: self._allowed(nodes, state),
+                        llm=toc_llm,
+                    )
+
+                toc_weight = cfg.toc_weight * (1.25 if understanding.get("query_type") in {"standard", "comparison"} else 1.0)
+                submit("toc", toc_weight, toc_candidates)
+            else:
+                control.routes["toc"] = "unavailable"
+                control.degraded.append("toc_tree_unavailable")
+        else:
+            control.routes["toc"] = "disabled"
+        if cfg.multivector_enabled:
+            mv_retriever = state.get("multivector_retriever")
+            if mv_retriever is None:
+                store = _resolve_vector_store(state)
+                client = getattr(store, "client", None)
+                mv_col = cfg.multivector_collection or f"{state.get('collection') or cfg.collection}_mv"
+                if client is not None:
+                    from pcb_rag.multivector import (
+                        MilvusMultiVectorRetriever,
+                        build_multivector_client,
+                        has_multivector_support,
+                    )
+
+                    mv_embed = state.get("multivector_client") or build_multivector_client()
+                    if mv_embed is not None and has_multivector_support(client, mv_col):
+                        mv_retriever = MilvusMultiVectorRetriever(
+                            client,
+                            mv_col,
+                            mv_embed,
+                            similarity_top_k=cfg.multivector_top_k,
+                            filters=filters,
+                        )
+            if mv_retriever is not None:
+                submit("multivector", cfg.multivector_weight, mv_retriever.retrieve, clean)
+            else:
+                control.routes["multivector"] = "unavailable"
+                control.degraded.append("multivector_unavailable")
+        else:
+            control.routes["multivector"] = "disabled"
 
         # Enhanced routes use the explicitly injected LLM and participate before
         # reranking. Query2Doc, decomposition and Step-back retain separate flags.
@@ -500,7 +651,7 @@ class RetrievalPipeline:
         # Raw BM25 scores grow with query length, so runs from different
         # queries (multi-expand, decomposition, Query2Doc) are merged by rank.
         # Graph evidence already carries rank-fused scores.
-        rank_scored = {"graph"}
+        rank_scored = {"graph", "milvus_hybrid"}
         ranked_groups = []
         for name, group in groups.items():
             if name == "bm25" and len(group["runs"]) > 1:
@@ -584,6 +735,44 @@ class RetrievalPipeline:
             control.degraded.append("rerank_unavailable")
         else:
             control.routes["rerank"] = "skipped_empty" if cfg.rerank_enabled else "disabled"
+        if cfg.crag_enabled and not fallback:
+            from pcb_rag.crag import assess_retrieval_confidence
+
+            assessment = assess_retrieval_confidence(
+                clean,
+                candidates,
+                score_kind=score_kind,
+                has_business_filters=bool(business_filters),
+            )
+            control.routes["crag"] = assessment.status
+            if assessment.status in {"incorrect", "ambiguous"}:
+                if assessment.action == "relax_filters" and business_filters:
+                    control.degraded.append("crag_relaxed_filters")
+                    return self._retrieve(user_query, top_k, score_threshold, control, fallback=True)
+                if assessment.action == "rewrite_and_retry" and self.llm is not None:
+                    try:
+                        rewritten_q = run_stage("crag_rewrite", q.step_back_query, clean, llm=self.llm)
+                        if rewritten_q and rewritten_q.strip() and rewritten_q.strip() != clean:
+                            extra_hits = self._allowed(copy.deepcopy(vector.retrieve(rewritten_q.strip())), state)
+                            if lexical is not None and cfg.lexical_enabled:
+                                extra_hits.extend(
+                                    self._allowed(copy.deepcopy(lexical.retrieve(rewritten_q.strip())), state)
+                                )
+                            merged_candidates = dedupe_by_key(list(candidates) + extra_hits, _key)
+                            if rerank is not None and merged_candidates:
+                                merged_candidates = run_stage(
+                                    "crag_rerank",
+                                    rerank._postprocess_nodes,
+                                    merged_candidates,
+                                    query_bundle=q.QueryBundle(query_str=clean),
+                                )
+                                score_kind = "rerank"
+                            candidates = merged_candidates
+                            control.routes["crag"] = assessment.status + ":retried"
+                    except DeadlineExceeded:
+                        raise
+                    except Exception as error:
+                        control.degraded.append("crag_retry_failed:" + type(error).__name__)
         threshold = 0 if score_kind == "rrf" else score_threshold
         if score_kind == "rrf" and score_threshold:
             control.degraded.append("score_threshold_ignored_for_rrf")

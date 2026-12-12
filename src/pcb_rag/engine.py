@@ -213,7 +213,16 @@ class KnowledgeBase:
             return {"ready": False, "error": str(exc), "degraded": ["init_failed"]}
 
         index_ok = state.get("index") is not None
-        bm25_ok = state.get("bm25_index") is not None
+        native_bm25_ok = False
+        if self.pipeline.config.lexical_backend in {"milvus_bm25", "milvus_hybrid", "auto"}:
+            from pcb_rag.milvus_hybrid import has_native_bm25_support
+            from pcb_rag.retrieval import _resolve_vector_store
+
+            store = _resolve_vector_store(state)
+            client = getattr(store, "client", None)
+            collection_name = getattr(store, "collection_name", None) or state.get("collection") or self.pipeline.config.collection
+            native_bm25_ok = bool(client is not None and has_native_bm25_support(client, collection_name))
+        bm25_ok = (state.get("bm25_index") is not None) or native_bm25_ok
         rerank_ok = state.get("rerank") is not None
         graph_ok = state.get("graph") is not None
 

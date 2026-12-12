@@ -3526,9 +3526,18 @@ def _load_ingest_documents(data_dir=None):
             _fix_file_encodings(str(directory), write=False)
         else:
             _fix_file_encodings(str(directory))
+    from pcb_rag.pdf_parser import SmartPDFReader, configured_pdf_parser
+
+    pdf_reader = SmartPDFReader() if configured_pdf_parser() != "pymupdf" else PyMuPDFReader()
     documents = SimpleDirectoryReader(data_dir or DATA_DIR, recursive=True,
-        file_extractor={".pdf": PyMuPDFReader(), ".docx": DocxReader(), ".doc": RTFReader()}).load_data()
+        file_extractor={".pdf": pdf_reader, ".docx": DocxReader(), ".doc": RTFReader()}).load_data()
     page_counts = {}
+    data_cleaning_enabled = env_bool("DATA_CLEANING_ENABLED", False)
+    cleaning_pipe = None
+    if data_cleaning_enabled:
+        from pcb_rag.cleaning import CleaningDocument, CorpusDeduplicator, DocumentCleaningResult, build_default_pipeline
+
+        cleaning_pipe = build_default_pipeline()
     for document in documents:
         source = str(document.metadata.get("file_path") or document.metadata.get("filename") or document.hash)
         file_id = hashlib.md5(source.encode(), usedforsecurity=False).hexdigest()
@@ -3544,8 +3553,44 @@ def _load_ingest_documents(data_dir=None):
         if ACL_ENABLED:
             for key, value in acl_metadata_for_ingest().items():
                 document.metadata.setdefault(key, value)
-        if env_bool("NORMALIZE_TEXT", True):
+        if data_cleaning_enabled and cleaning_pipe is not None:
+            cleaned_res = cleaning_pipe.clean_document(
+                CleaningDocument(source_path=source, text=document.text, metadata=dict(document.metadata))
+            )
+            _set_node_text(document, cleaned_res.document.text)
+            document.metadata["cleaning_profile"] = cleaning_pipe.profile.name
+            document.metadata["cleaning_quality_score"] = cleaned_res.quality.get("score", 1.0)
+            document.metadata["cleaning_decision"] = cleaned_res.decision
+            if cleaned_res.document.flags:
+                document.metadata["cleaning_flags"] = ",".join(cleaned_res.document.flags)
+        elif env_bool("NORMALIZE_TEXT", True):
             _set_node_text(document, _normalize_text_for_embed(document.text))
+    if data_cleaning_enabled and cleaning_pipe is not None:
+        clean_profile = cleaning_pipe.profile
+        deduper = CorpusDeduplicator(
+            exact=clean_profile.dedupe_exact,
+            content_threshold=clean_profile.dedupe_content_threshold,
+            near_warn_threshold=clean_profile.near_dup_warn_threshold,
+        )
+        drop_quarantined = env_bool("DATA_CLEANING_QUARANTINE_ON_INGEST", False)
+        filtered_docs = []
+        for document in documents:
+            doc_obj = CleaningDocument(
+                source_path=str(document.metadata.get("source_path") or ""),
+                text=document.text,
+            )
+            res = DocumentCleaningResult(
+                document=doc_obj,
+                decision=str(document.metadata.get("cleaning_decision") or "accept"),
+            )
+            deduper.check_and_register(res, quarantine_on_dup=clean_profile.quarantine_on_duplicate)
+            document.metadata["cleaning_decision"] = res.decision
+            if res.duplicate_of:
+                document.metadata["duplicate_of"] = res.duplicate_of
+            if drop_quarantined and res.decision == "quarantine":
+                continue
+            filtered_docs.append(document)
+        documents = filtered_docs
     from pcb_rag.pcb_facts import link_continued_tables
     return link_continued_tables(documents)
 
@@ -3639,6 +3684,11 @@ def artifact_config(overrides=None):
     config["CHUNK_EMBEDDING_PROFILE"] = config["EMBEDDING_PROFILE"]
     config["METADATA_IMPLEMENTATION"] += hashlib.sha256(Path(__file__).with_name("pcb_facts.py").read_bytes()).hexdigest()
     config["MULTIMODAL_IMPLEMENTATION"] = hashlib.sha256(Path(__file__).with_name("multimodal.py").read_bytes()).hexdigest()
+    if env_bool("DATA_CLEANING_ENABLED", False):
+        cleaning_dir = Path(__file__).with_name("cleaning")
+        config["CLEANING_IMPLEMENTATION"] = hashlib.sha256(
+            (cleaning_dir / "stages.py").read_bytes() + (cleaning_dir / "quality.py").read_bytes()
+        ).hexdigest()
     config["CHUNK_QUALITY_IMPLEMENTATION"] = hashlib.sha256(Path(__file__).with_name("chunk_quality.py").read_bytes()).hexdigest()
     config["LEXICAL_IMPLEMENTATION"] = hashlib.sha256(Path(__file__).with_name("query.py").read_bytes()).hexdigest()
     config["GRAPH_IMPLEMENTATION"] = hashlib.sha256(
@@ -3670,6 +3720,18 @@ def main():
     dimension = get_embedding_dim(Settings.embed_model)
 
     async def create_store():
+        from pcb_rag.milvus_hybrid import native_bm25_schema_enabled, prepare_milvus_collection
+
+        if native_bm25_schema_enabled():
+            from pymilvus import MilvusClient
+
+            bootstrap_client = MilvusClient(uri=MILVUS_URI)
+            prepare_milvus_collection(
+                bootstrap_client,
+                COLLECTION,
+                dim=dimension,
+                dense_field=embedding_field_name(),
+            )
         return MilvusVectorStore(uri=MILVUS_URI, collection_name=COLLECTION, overwrite=False,
                                  upsert_mode=True, dim=dimension, embedding_field=embedding_field_name(), consistency_level="Strong")
     vector_store = asyncio.run(create_store())
@@ -3703,6 +3765,11 @@ def main():
                                    collection_prefix=COLLECTION, backend=os.getenv("GRAPH_SEMANTIC_BACKEND", "milvus"))
 
     def insert_nodes(nodes):
+        from pcb_rag.contextual_embeddings import embed_nodes_grouped_by_parent
+
+        # 当 embedder 支持 API 原生语境向量化（voyage-context-3 / jina-v4 late_chunking）时，
+        # 按 parent_id 分组一次性生成带上下文的向量，避免逐条独立 embed 丢失段内指代。
+        embed_nodes_grouped_by_parent(nodes, Settings.embed_model)
         # pcb_facts 只用于建图；写向量时剔除，避免动态字段超过 64 KiB 上限。
         with vector_insert_metadata(nodes):
             index.insert_nodes(nodes)

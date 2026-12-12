@@ -16,7 +16,7 @@ from scripts.experiment_common import isolate_project_env  # noqa: E402
 
 isolate_project_env()
 
-import pcb_rag.dify_external_api as api  # noqa: E402
+import pcb_rag.api_server as api  # noqa: E402
 from pcb_rag.observability import counter, observe, reset_metrics  # noqa: E402
 from fastapi import Depends  # noqa: E402
 

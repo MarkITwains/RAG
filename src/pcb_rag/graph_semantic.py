@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 from typing import Protocol
 
+from pcb_rag.config import env_bool
+from pcb_rag.graph_ppr import hipporag_ppr_retrieve
 from pcb_rag.graph_rag import GRAPH_HOP, link_entities
 from pcb_rag.revisions import atomic_json, fingerprint
 
-#: 图路内部各子路（实体名 / 实体描述 / 关系描述 / 社区摘要）按名次合并用的 RRF k
+#: 图路内部各子路（实体名 / 实体描述 / 关系描述 / 社区摘要 / HippoRAG PPR）按名次合并用的 RRF k
 GRAPH_RRF_K = 60
 
 
@@ -281,6 +284,86 @@ class GraphEvidenceRetriever:
             ),
         )
 
+    def retrieve_ppr(
+        self,
+        query: str,
+        fetch,
+        *,
+        top_k: int = 5,
+        allowed=None,
+        seed_passages: dict[str, float] | None = None,
+        damping: float | None = None,
+    ):
+        """直接使用 HippoRAG 2 实体-段落二部图 PPR 召回多跳原文证据。"""
+        from llama_index.core.schema import NodeWithScore
+
+        if top_k <= 0:
+            return []
+        entity_seeds: dict[str, float] = {}
+        for name, score in link_entities(query, self.graph):
+            entity_seeds[name] = max(entity_seeds.get(name, 0.0), float(score))
+        passage_seeds: dict[str, float] = dict(seed_passages or {})
+        if self.semantic_ready:
+            vector = self.embed_model.get_query_embedding(query)
+            if self.entities is not None:
+                for match in self.entities.search(vector, max(top_k, 8)):
+                    if match["score"] <= 0:
+                        continue
+                    ent_name = str(match.get("name") or "")
+                    if ent_name:
+                        entity_seeds[ent_name] = max(entity_seeds.get(ent_name, 0.0), float(match["score"]))
+            if self.relations is not None:
+                for match in self.relations.search(vector, max(top_k, 8)):
+                    if match["score"] <= 0:
+                        continue
+                    for src in match.get("sources", []):
+                        cid = str(src.get("chunk_id") or "")
+                        if cid:
+                            passage_seeds[cid] = max(passage_seeds.get(cid, 0.0), float(match["score"]))
+        alpha = float(os.getenv("GRAPH_PPR_DAMPING", "0.85")) if damping is None else float(damping)
+        ppr = hipporag_ppr_retrieve(
+            self.graph,
+            entity_seeds,
+            passage_seeds,
+            damping=alpha,
+            top_k=max(top_k * 4, 20),
+        )
+        if not ppr.passages:
+            return []
+        by_id = {hit["chunk_id"]: hit for hit in ppr.passages}
+        ids = [hit["chunk_id"] for hit in ppr.passages]
+        batch_size = max(top_k * 4, 20)
+        results = []
+        for start in range(0, len(ids), batch_size):
+            batch = ids[start : start + batch_size]
+            requested = set(batch)
+            candidates = []
+            for node in fetch(batch):
+                hit = by_id.get(node.id_)
+                if not hit or node.id_ not in requested:
+                    continue
+                if hit["revision"] and str(node.metadata.get("revision", "")) != hit["revision"]:
+                    continue
+                if hit["doc_id"] and str(node.metadata.get("doc_node_id", "")) != hit["doc_id"]:
+                    continue
+                candidates.append(node)
+            if allowed is not None:
+                authorized = {node.id_ for node in allowed(candidates)}
+                candidates = [node for node in candidates if node.id_ in authorized]
+            for node in candidates:
+                hit = by_id[node.id_]
+                node.metadata = dict(
+                    node.metadata,
+                    graph_route="hipporag_ppr",
+                    graph_qualifiers=hit.get("qualifiers", {}),
+                    graph_ppr_entities=list(hit.get("activated_entities", ())),
+                )
+                results.append(NodeWithScore(node=node, score=hit["score"]))
+            if len(results) >= top_k:
+                break
+        results.sort(key=lambda item: (-float(item.score or 0), item.node.id_))
+        return results[:top_k]
+
     def retrieve_sources(self, query, fetch, *, top_k=5, allowed=None):
         from llama_index.core.schema import NodeWithScore
 
@@ -291,12 +374,16 @@ class GraphEvidenceRetriever:
         # 拿同一个分、按 chunk_id 字母序占满 top_k，语义三路几乎进不来。
         runs = []
         entity_hits = []
+        ppr_entity_seeds: dict[str, float] = {}
+        ppr_passage_seeds: dict[str, float] = {}
+        direct_chunk_ids: set[str] = set()
         for name, score in link_entities(query, self.graph):
+            ppr_entity_seeds[name] = max(ppr_entity_seeds.get(name, 0.0), float(score))
             for edge in self.graph.related_edges([name], hops=GRAPH_HOP):
                 weight = float(edge.get("w", 0.0) or 0.0)
-                entity_hits.extend(
-                    (score, weight, dict(source, route="entity_name")) for source in _source_records(edge)
-                )
+                for source in _source_records(edge):
+                    direct_chunk_ids.add(source["chunk_id"])
+                    entity_hits.append((score, weight, dict(source, route="entity_name")))
         # 同一实体内按边权重排序，不再让所有边并列同分
         entity_hits.sort(key=lambda hit: (-hit[0], -hit[1], hit[2]["chunk_id"]))
         runs.append([hit for _score, _weight, hit in entity_hits])
@@ -313,8 +400,29 @@ class GraphEvidenceRetriever:
                     for match in retriever.search(vector, top_k):
                         if match["score"] <= 0:
                             continue
-                        run.extend(dict(source, route=route) for source in match["sources"])
+                        if route == "entity_description" and match.get("name"):
+                            ent_name = str(match["name"])
+                            ppr_entity_seeds[ent_name] = max(
+                                ppr_entity_seeds.get(ent_name, 0.0), float(match["score"])
+                            )
+                        for source in match["sources"]:
+                            ppr_passage_seeds[source["chunk_id"]] = max(
+                                ppr_passage_seeds.get(source["chunk_id"], 0.0), float(match["score"])
+                            )
+                            run.append(dict(source, route=route))
                     runs.append(run)
+        # HippoRAG 2 式多跳扩散路：只补充 PPR 扩散出的新多跳候选，避免重复计票压过语义直连路
+        if env_bool("GRAPH_PPR_ENABLED", True) and ppr_entity_seeds:
+            ppr = hipporag_ppr_retrieve(
+                self.graph,
+                ppr_entity_seeds,
+                ppr_passage_seeds,
+                damping=float(os.getenv("GRAPH_PPR_DAMPING", "0.85")),
+                top_k=max(top_k * 4, 20),
+            )
+            ppr_novel = [hit for hit in ppr.passages if hit["chunk_id"] not in direct_chunk_ids]
+            if ppr_novel:
+                runs.append(ppr_novel)
         by_id = {}
         fused = {}
         for run in runs:
@@ -353,7 +461,10 @@ class GraphEvidenceRetriever:
                 candidates = [node for node in candidates if node.id_ in authorized]
             for node in candidates:
                 hit = by_id[node.id_]
-                node.metadata = dict(node.metadata, graph_route=hit["route"], graph_qualifiers=hit["qualifiers"])
+                extra = {"graph_route": hit["route"], "graph_qualifiers": hit["qualifiers"]}
+                if hit.get("activated_entities"):
+                    extra["graph_ppr_entities"] = list(hit["activated_entities"])
+                node.metadata = dict(node.metadata, **extra)
                 results.append(NodeWithScore(node=node, score=hit["score"]))
             if len(results) >= top_k:
                 break

@@ -90,7 +90,7 @@ bash scripts/run_ingest.sh
 # 交互式问答
 bash scripts/run_query.sh
 
-# Dify 外部知识库 API
+# 独立 HTTP API 与 Web 界面
 bash scripts/serve_api.sh
 ```
 
@@ -99,7 +99,7 @@ bash scripts/serve_api.sh
 ```bash
 python -m pcb_rag.ingest
 python -m pcb_rag.query
-uvicorn pcb_rag.dify_external_api:app --host 0.0.0.0 --port 8000
+uvicorn pcb_rag.api_server:app --host 0.0.0.0 --port 8000 --loop asyncio
 ```
 
 ## 数据目录

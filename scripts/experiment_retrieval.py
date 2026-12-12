@@ -84,7 +84,7 @@ def main() -> int:
     logging.getLogger().addHandler(collector)
     initialized_at = time.perf_counter()
     if args.path == "production":
-        import pcb_rag.dify_external_api as api
+        import pcb_rag.api_server as api
 
         api._initialize_retrieval_engine()
 

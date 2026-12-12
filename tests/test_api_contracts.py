@@ -10,7 +10,7 @@ from pcb_rag.sessions import SessionManager
 
 @pytest.fixture
 def api_client(offline_pipeline, monkeypatch, tmp_path):
-    from pcb_rag import dify_external_api as api
+    from pcb_rag import api_server as api
 
     monkeypatch.setattr(api, "API_TOKEN", "isolated-service-token")
     monkeypatch.setattr(api, "_app_state", offline_pipeline.pipeline.state)

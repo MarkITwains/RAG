@@ -30,14 +30,15 @@
 | **Contextual Retrieval** | 入库时为每个 chunk 注入「文档 · 章节 · 标准号」语境前缀，缓解切块导致的上下文丢失 |
 | **可切换精排** | 支持 API 精排（Jina / 硅基流动等）与本地精排（Qwen3-Reranker / cross-encoder / SBERT） |
 | **上下文扩展** | 子块参与向量召回，按需读取快照中保存的完整父块与相邻证据；表格保留列头、单位和脚注 |
-| **Dify 集成** | 提供符合规范的 FastAPI 外部知识库接口，可直接接入 Dify 工作流或对话应用 |
+| **独立 HTTP 与 MCP 服务** | 提供独立 FastAPI 检索/流式问答服务（`api_server.py`）、Web 问答/运维台及无状态 `/mcp` 协议 |
 | **GraphRAG 图检索** | 实体描述、关系描述各有语义索引；图命中回查可授权原文，与向量/BM25 一起融合和精排 |
 | **发布与恢复** | 内容及处理配置生成阶段指纹；入库失败保留旧版本，完成校验后原子发布，支持图补建和新集合迁移 |
 | **统一证据与引用** | HTTP、SDK、CLI、评测共用检索管道；最终提示词、引用、返回原文与完整请求预算共用 EvidenceBundle |
 | **上下文压缩** | 近似去重 + 抽取式压缩 + 字符预算裁剪，在长召回链路上降低 token 消耗 |
 | **多租户权限** | 按租户 / 角色 / 组做检索级过滤（向量库表达式 + 内存兜底双层），并支持访问审计 |
 | **可观测性** | 结构化 tracing（JSONL）、计数器与延迟分位，`/metrics` 直接暴露 |
-| **多模态** | PDF 图片经视觉模型转成可检索描述，表格结构化为 Markdown，列值对应关系不再丢失 |
+| **多模态** | 分流式 PDF 解析（PyMuPDF / Docling / MinerU 2.5 / VLM OCR）、PDF 图片描述、表格 Markdown 化，及可选 Milvus 2.6 `MAX_SIM` 页级视觉多向量检索 |
+| **现代 RAG 增强（P0–P2）** | Milvus 2.6 原生 BM25/单次 RPC Hybrid、HippoRAG 2 二部图 PPR、PageIndex 规范目录树路由、API 语境向量化（Voyage Context-3 / Jina v4 Late Chunking）、确定性 CRAG 门控、CiteFix/VERICITE 引文自修闭环、Prompt Caching 分层与无状态 MCP Streamable HTTP（`/mcp`） |
 | **标准工程结构** | `src/pcb_rag` 包结构 + `pyproject.toml`，便于安装、导入与维护 |
 
 ## 系统架构
@@ -71,15 +72,20 @@ flowchart LR
     Q["用户问题"] --> ACL["权限过滤 + 元数据解析"]
     ACL --> EXP["查询扩展 + HyDE"]
     EXP --> DENSE["向量召回"]
-    EXP --> SPARSE["BM25 词法召回"]
-    EXP --> GRAPH["图语义检索 → 授权原文"]
-    DENSE --> FUSE["加权 RRF 融合"]
+    EXP --> SPARSE["BM25 / Milvus 2.6 原生混合"]
+    EXP --> GRAPH["图语义 + HippoRAG PPR"]
+    EXP --> TOC["PageIndex 规范目录树"]
+    EXP --> MV["Milvus 2.6 MAX_SIM 视觉多向量"]
+    DENSE --> FUSE["配额 + 加权 RRF 融合"]
     SPARSE --> FUSE
     GRAPH --> FUSE
-    FUSE --> RERANK["Rerank 精排"]
-    RERANK --> CTX["相邻 / 父级 Chunk 扩展"]
+    TOC --> FUSE
+    MV --> FUSE
+    FUSE --> RERANK["Rerank 精排（Jina v3 / Voyage / NIM）"]
+    RERANK --> CRAG["CRAG 置信度门控"]
+    CRAG --> CTX["相邻 / 父级 Chunk 扩展"]
     CTX --> COMP["去重 + 上下文压缩"]
-    COMP --> ANS["LLM 合成答案 + 引用"]
+    COMP --> ANS["LLM 合成（Prompt Caching）+ CiteFix/VERICITE 自修"]
 ```
 
 ## 检索链路各阶段
@@ -121,7 +127,7 @@ flowchart LR
 | 向量数据库 | Milvus 2.6（Docker Compose 一键启动） |
 | 模型服务 | OpenAI 兼容 API / Ollama / HuggingFace Transformers |
 | 服务框架 | FastAPI + Uvicorn |
-| 外部集成 | Dify External Knowledge API |
+| 协议与可观测 | REST / SSE / MCP Streamable HTTP / Prometheus OpenMetrics |
 | 分词与检索 | jieba 领域词典 + 本地 BM25+ 词法索引 |
 
 ## 目录结构
@@ -134,18 +140,31 @@ flowchart LR
 ├── requirements.txt              # Python 依赖
 ├── pyproject.toml                # Python 包配置
 ├── src/pcb_rag/                  # 核心源码包
-│   ├── api_clients.py            # LLM / Embedding / Rerank 双后端工厂
+│   ├── api_clients.py            # LLM / Embedding / Rerank 双后端工厂（含 Voyage / NIM / 指令精排）
 │   ├── cache.py                  # 语义缓存（精确匹配 + 向量相似）
 │   ├── chunk_quality.py          # chunk 信息密度评估（低价值块标记）
+│   ├── citation_verify.py        # CiteFix / VERICITE 句级工程引文核验与自修闭环
+│   ├── cleaning/                 # 可插拔输入数据清理框架（编码/OCR/PCB标准号/去噪/去重/质检门控/隔离区）
+│   ├── cleanup.py                # 统一存储清理与版本回收（快照/死向量/孤儿图集合/缓存/会话/日志/Rerank 账本）
 │   ├── context_budget.py         # 上下文 token 预算与三段式组装
+│   ├── contextual_embeddings.py  # Voyage Context-3 / Jina v4 Late Chunking 语境向量化
+│   ├── crag.py                   # 确定性 Corrective RAG 检索置信度门控
 │   ├── engine.py                 # Agent 元件：结构化检索 / 问答 / 工具定义
 │   ├── fusion.py                 # 加权 RRF 与配额制融合（纯逻辑）
+│   ├── graph_ppr.py              # HippoRAG 2 实体-段落二部图 Personalized PageRank
 │   ├── graph_rag.py              # 实体关系图：抽取、存储、图检索
 │   ├── ingest.py                 # 文档预处理、切块与入库
+│   ├── mcp_server.py             # RAG-as-MCP Server（stdio + 无状态 Streamable HTTP）
+│   ├── milvus_hybrid.py          # Milvus 2.6 原生 BM25 与单次 RPC Hybrid Search
+│   ├── multivector.py            # Milvus 2.6 Array of Structs + MAX_SIM 视觉/文本多向量检索
+│   ├── pdf_parser.py             # 分流式现代 PDF 解析器（Docling / MinerU 2.5 / VLM OCR）
 │   ├── query.py                  # 检索链路与交互式问答
+│   ├── toc_tree.py               # PageIndex 风格规范目录树与条款交叉引用索引
 │   ├── preprocess_docs.py        # 编码修复与乱码清理
 │   ├── webui/index.html          # Web 问答界面（单文件，零构建）
-│   └── dify_external_api.py      # Dify 外部知识库 API 服务
+│   ├── webui/manage.html         # 运维监控与治理工作台（单文件，零构建）
+│   ├── monitoring.py             # 状态监控引擎（组件探针、并发饱和度、主动告警、Prometheus）
+│   └── api_server.py             # 独立 HTTP API、Web UI、状态探针与 /mcp 服务
 ├── examples/                     # 作为元件接入 agent 的示例与说明
 ├── tests/                        # 单元测试
 ├── eval/                         # 评测体系（黄金集 + 四指标）
@@ -197,7 +216,7 @@ flowchart LR
 | ACL 合并把 OR 摊平 | ACL 的 `tenant OR public` 被并进外层 AND → 本租户私有文档全部不可见 | `merge_filters` 保留 OR 子树（已提交，含真实编译表达式回归测试） |
 | 缓存跨租户复用 | 缓存 key 不含访问主体 → 语义命中会跨租户返回 | scope 前缀 + 同 scope 语义匹配；未传 scope 时告警 |
 | `/api/ask` 绕过兜底 | 直调 `_retrieve_nodes` → 少了内存侧权限复核，且 GraphRAG 完全不生效 | 两步都下沉到 `_retrieve_nodes` 末尾，所有端点共享 |
-| 默认不安全 | `DIFY_API_TOKEN=change-me` 可启动；`ACL_TRUST_HEADERS` 默认信任自报头（自报 admin 即读全库）；CORS 通配 | Token 缺失/占位时拒绝启动；信任头默认关闭 + 需显式 ACK；CORS 改白名单 |
+| 默认不安全 | `RAG_API_TOKEN=change-me` 可启动；`ACL_TRUST_HEADERS` 默认信任自报头（自报 admin 即读全库）；CORS 通配 | Token 缺失/占位时拒绝启动；信任头默认关闭 + 需显式 ACK；CORS 改白名单 |
 | `/health` 泄露配置 | 无鉴权的 `/health` 返回租户字段名、admin 角色、后端地址 | 拆为 `/health`（探针用）与 `/health/detail`（需鉴权） |
 | 纯逻辑不可测 | 融合 / 增量比对与重型 import 绑在一起，测试只能 `importorskip` 静默跳过 | 下沉到 `pcb_rag/fusion.py`、`pcb_rag/incremental.py`，新增 60+ 用例；CI 增加依赖自检让"被跳过"变成硬失败 |
 | `FUSION_MODE` 空转 | 三份文档把它当 v1.3 核心变更，代码里只用来挑打印字符串 | 代码与文档同步标注为"不改变行为"，CLI 启动横幅显式提示 |

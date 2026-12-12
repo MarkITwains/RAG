@@ -1,51 +1,1363 @@
 <!doctype html>
 <html lang="zh-CN">
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>PCB 知识库管理</title>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="PCB-RAG 知识库发布、文档阶段、输入数据清洗、存储回收与图谱证据运维管理台">
+<link rel="icon" href="/favicon.ico" type="image/svg+xml">
+<title>PCB-RAG · 运维管理台</title>
 <style>
-:root{font-family:system-ui,sans-serif;color:#182e36;background:#f5f7f8}body{max-width:1100px;margin:0 auto;padding:28px}
-h1{margin-bottom:8px}a{color:#19627b}label{display:block;margin:18px 0 8px}input,button{font:inherit;padding:10px;border:1px solid #b9c9cf;border-radius:6px}
-input{width:min(80%,460px)}button{background:#174c61;color:white;cursor:pointer;margin:8px 8px 8px 0}button:disabled{opacity:.45;cursor:default}
-section{background:white;padding:20px;margin:20px 0;border:1px solid #d5e0e4;border-radius:10px}pre{white-space:pre-wrap;overflow-wrap:anywhere}
-table{border-collapse:collapse;width:100%;text-align:left}th,td{border-bottom:1px solid #dde5e8;padding:10px;overflow-wrap:anywhere}
-.scroll{overflow:auto}#notice{min-height:24px;color:#8b351e}small{color:#49616b}details{margin:12px 0}
+:root{
+  --bg:#FAF9F6;
+  --surface:#F3F1EC;
+  --surface-2:#E9E6DE;
+  --card:#FFFFFF;
+  --line:rgba(22,34,30,.09);
+  --line-2:rgba(22,34,30,.17);
+  --ink:#161C19;
+  --ink-2:#4B5651;
+  --ink-3:#7D8983;
+  --accent:#0F5C4D;
+  --accent-hover:#0B483C;
+  --accent-soft:rgba(15,92,77,.08);
+  --accent-line:rgba(15,92,77,.28);
+  --ok:#146C43;
+  --ok-soft:rgba(20,108,67,.10);
+  --warn:#9A5B13;
+  --warn-soft:rgba(154,91,19,.10);
+  --danger:#B42318;
+  --danger-soft:rgba(180,35,24,.08);
+  --shadow-sm:0 1px 2px rgba(15,38,32,.05);
+  --shadow-md:0 10px 28px rgba(15,38,32,.10),0 2px 6px rgba(15,38,32,.05);
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans SC",sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Code",Menlo,Consolas,monospace;
+  --r-sm:6px;
+  --r-md:10px;
+  --r-lg:14px;
+}
+*{box-sizing:border-box}
+html,body{min-height:100dvh;scroll-behavior:smooth;overflow-x:clip}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font-family:var(--sans);font-size:14.5px;line-height:1.6;
+  -webkit-font-smoothing:antialiased;
+  display:flex;flex-direction:column;
+}
+.skip-link{
+  position:absolute;left:-9999px;top:8px;z-index:200;
+  background:var(--accent);color:#fff;padding:8px 14px;border-radius:var(--r-sm);
+  font-size:13px;text-decoration:none;
+}
+.skip-link:focus{left:12px}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button,input,select,textarea{font-family:inherit}
+button{
+  font-size:13px;cursor:pointer;border-radius:var(--r-sm);
+  transition:background .16s,border-color .16s,color .16s,transform .12s;
+}
+button:active:not(:disabled){transform:scale(.98)}
+button:disabled{opacity:.42;cursor:not-allowed}
+
+/* ---------- 顶栏（与问答页同源） ---------- */
+.topbar{
+  height:56px;flex:0 0 56px;position:sticky;top:0;z-index:30;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:0 20px;background:rgba(250,249,246,.92);backdrop-filter:blur(10px);
+  border-bottom:1px solid var(--line);
+}
+.topbar-left{display:flex;align-items:center;gap:14px;min-width:0}
+.brand{display:flex;align-items:center;gap:9px;text-decoration:none;color:var(--ink);white-space:nowrap}
+.brand-icon{
+  width:24px;height:24px;border-radius:6px;background:var(--accent);
+  display:grid;place-items:center;flex:0 0 24px;box-shadow:var(--shadow-sm);
+}
+.brand-name{font-size:15px;font-weight:600;letter-spacing:-.02em}
+.brand-sub{font-size:12px;color:var(--ink-3);display:none}
+@media (min-width:1024px){.brand-sub{display:inline}}
+.nav-tabs{
+  display:inline-flex;align-items:center;gap:2px;
+  background:var(--surface);border:1px solid var(--line);
+  padding:2px;border-radius:8px;
+}
+.nav-tab{
+  text-decoration:none;font-size:12.5px;font-weight:500;
+  color:var(--ink-2);padding:4px 11px;border-radius:6px;white-space:nowrap;
+  transition:background .16s,color .16s,box-shadow .16s;
+}
+.nav-tab:hover{color:var(--ink)}
+.nav-tab.active{background:var(--card);color:var(--accent);box-shadow:var(--shadow-sm)}
+
+.topbar-right{display:flex;align-items:center;gap:8px}
+.token-inline{
+  display:flex;align-items:center;gap:6px;
+  background:var(--card);border:1px solid var(--line-2);border-radius:7px;
+  padding:3px 4px 3px 9px;
+}
+.token-inline input{
+  border:0;background:transparent;outline:none;font-family:var(--mono);font-size:12px;
+  width:190px;min-width:0;color:var(--ink);
+}
+.token-inline button{white-space:nowrap;flex-shrink:0}
+@media (max-width:860px){
+  .topbar{
+    height:auto;flex:0 0 auto;flex-wrap:wrap;
+    padding:10px 14px;gap:8px;
+  }
+  .topbar-left{width:100%;justify-content:space-between}
+  .topbar-right{width:100%}
+  .token-inline{width:100%}
+  .token-inline input{flex:1;width:auto}
+}
+.primary{
+  background:var(--accent);border:1px solid var(--accent);color:#fff;
+  padding:7px 14px;font-weight:500;display:inline-flex;align-items:center;gap:6px;
+}
+.primary:hover:not(:disabled){background:var(--accent-hover);border-color:var(--accent-hover)}
+.outline{
+  background:var(--card);border:1px solid var(--line-2);color:var(--ink);
+  padding:7px 13px;font-weight:500;display:inline-flex;align-items:center;gap:6px;
+}
+.outline:hover:not(:disabled){border-color:var(--accent-line);color:var(--accent);background:var(--accent-soft)}
+.danger-btn{
+  background:var(--danger-soft);border:1px solid rgba(180,35,24,.35);color:var(--danger);
+  padding:7px 13px;font-weight:500;
+}
+.danger-btn:hover:not(:disabled){background:var(--danger);color:#fff;border-color:var(--danger)}
+.ghost{
+  background:transparent;border:1px solid transparent;color:var(--ink-2);
+  padding:5px 9px;font-weight:500;
+}
+.ghost:hover:not(:disabled){background:var(--surface-2);color:var(--ink)}
+
+/* ---------- 主容器 ---------- */
+.container{
+  width:100%;max-width:1240px;margin:0 auto;padding:22px 24px 56px;flex:1;
+}
+@media (max-width:640px){.container{padding:16px 14px 44px}}
+
+/* 顶部状态横幅 */
+.notice{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:10px 14px;border-radius:var(--r-md);margin-bottom:18px;
+  border:1px solid var(--line);background:var(--surface);
+  font-size:13px;color:var(--ink-2);min-height:42px;
+}
+.notice.ok{background:var(--ok-soft);border-color:rgba(20,108,67,.22);color:var(--ok)}
+.notice.warn{background:var(--warn-soft);border-color:rgba(154,91,19,.25);color:var(--warn)}
+.notice.err{background:var(--danger-soft);border-color:rgba(180,35,24,.28);color:var(--danger)}
+.notice-right{font-family:var(--mono);font-size:11.5px;opacity:.85;white-space:nowrap}
+
+/* 运维功能分栏 Tabs */
+.subtabs{
+  display:flex;flex-wrap:wrap;gap:6px;margin-bottom:20px;
+  border-bottom:1px solid var(--line);padding-bottom:10px;
+}
+.subtab{
+  background:transparent;border:1px solid transparent;color:var(--ink-2);
+  padding:7px 14px;font-size:13.5px;font-weight:500;border-radius:8px;
+  transition:background .1s,color .1s;
+}
+.subtab:hover{background:var(--surface);color:var(--ink)}
+.subtab.active{
+  background:var(--accent);color:#fff;border-color:var(--accent);
+}
+.pane{display:none}
+.pane.active{display:block}
+
+/* 卡片与网格 */
+.kpi-grid{
+  display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:18px;
+}
+@media (max-width:980px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:540px){.kpi-grid{grid-template-columns:1fr}}
+.kpi{
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r-md);
+  padding:15px 16px;box-shadow:var(--shadow-sm);
+}
+.kpi-label{font-size:12px;color:var(--ink-3);font-weight:500;margin-bottom:6px}
+.kpi-val{
+  font-family:var(--mono);font-size:20px;font-weight:600;color:var(--ink);
+  font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.kpi-sub{font-size:12px;color:var(--ink-2);margin-top:4px;font-family:var(--mono)}
+
+.grid-2{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:16px;margin-bottom:16px}
+@media (max-width:920px){.grid-2{grid-template-columns:1fr}}
+
+.card{
+  background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);
+  padding:18px 20px;margin-bottom:16px;box-shadow:var(--shadow-sm);
+}
+.card-head{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
+  margin-bottom:14px;
+}
+.card h2{font-size:15.5px;font-weight:600;margin:0;letter-spacing:-.01em}
+.card-desc{font-size:13px;color:var(--ink-2);margin:0 0 14px;line-height:1.6}
+
+/* 徽章与芯片 */
+.pill{
+  display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
+  font-family:var(--mono);font-size:11.5px;font-weight:500;
+  padding:2px 8px;border-radius:5px;
+  background:var(--surface);border:1px solid var(--line);color:var(--ink-2);
+  font-variant-numeric:tabular-nums;
+}
+.pill.ok{background:var(--ok-soft);border-color:rgba(20,108,67,.24);color:var(--ok)}
+.pill.warn{background:var(--warn-soft);border-color:rgba(154,91,19,.24);color:var(--warn)}
+.pill.err{background:var(--danger-soft);border-color:rgba(180,35,24,.24);color:var(--danger)}
+.pill.accent{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent)}
+
+.cap-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:8px;
+}
+.cap-item{
+  background:var(--surface);border:1px solid var(--line);border-radius:8px;
+  padding:9px 11px;display:flex;flex-direction:column;gap:4px;
+}
+.cap-item span{font-size:11.5px;color:var(--ink-3)}
+.cap-item strong{font-family:var(--mono);font-size:12.5px;font-weight:600;color:var(--ink)}
+
+/* 表格 */
+.table-wrap{
+  overflow-x:auto;border:1px solid var(--line);border-radius:var(--r-md);
+}
+table{
+  border-collapse:collapse;width:100%;text-align:left;font-size:13px;
+  font-variant-numeric:tabular-nums;
+}
+th{
+  background:var(--surface);color:var(--ink-2);font-weight:600;font-size:12px;
+  padding:9px 12px;border-bottom:1px solid var(--line-2);white-space:nowrap;
+}
+td{
+  padding:9px 12px;border-bottom:1px solid var(--line);color:var(--ink);
+  vertical-align:top;word-break:break-word;
+}
+tbody tr:last-child td{border-bottom:0}
+tbody tr:hover td{background:rgba(15,92,77,.025)}
+#pane-documents table{min-width:680px}
+#pane-documents td:first-child{min-width:200px}
+
+/* 表单控件 */
+.toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px}
+.field{
+  border:1px solid var(--line-2);border-radius:var(--r-sm);
+  padding:7px 11px;font-size:13.5px;color:var(--ink);background:var(--bg);outline:none;
+}
+.field:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.field.mono{font-family:var(--mono);font-size:12.5px}
+textarea.field{width:100%;min-height:170px;resize:vertical;line-height:1.6}
+
+.check-grid{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}
+.check-chip{
+  display:inline-flex;align-items:center;gap:6px;cursor:pointer;
+  padding:5px 10px;border-radius:6px;border:1px solid var(--line-2);
+  background:var(--surface);font-family:var(--mono);font-size:12px;color:var(--ink-2);
+  user-select:none;
+}
+.check-chip input{accent-color:var(--accent);margin:0;cursor:pointer}
+.check-chip:has(input:checked){
+  background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent);
+}
+
+/* 内联危险操作二次确认条（替代原生阻塞确认弹窗） */
+.confirm-bar{
+  display:none;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
+  padding:11px 14px;border-radius:var(--r-md);margin:12px 0;
+  border:1px solid rgba(180,35,24,.32);background:var(--danger-soft);color:var(--danger);
+  font-size:13px;
+}
+.confirm-bar.show{display:flex}
+
+/* 代码块与折叠详情 */
+pre.code{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);
+  padding:13px 15px;font-family:var(--mono);font-size:12px;line-height:1.6;
+  white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 0;max-height:420px;overflow:auto;
+}
+details{margin-top:12px}
+details summary{
+  cursor:pointer;font-size:12.5px;font-weight:500;color:var(--ink-2);
+  user-select:none;padding:4px 0;
+}
+details summary:hover{color:var(--accent)}
+
+/* 图谱关系卡片 */
+.rel-card{
+  background:var(--surface);border:1px solid var(--line);border-radius:var(--r-md);
+  padding:12px 14px;margin-bottom:9px;
+}
+.rel-triple{
+  display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:6px;
+  font-size:13.5px;font-weight:600;
+}
+.rel-edge{
+  font-family:var(--mono);font-size:11.5px;font-weight:500;
+  color:var(--accent);background:var(--accent-soft);border:1px solid var(--accent-line);
+  padding:1px 8px;border-radius:4px;
+}
+.rel-ev{font-size:12.5px;color:var(--ink-2);margin:6px 0;line-height:1.65}
+.rel-src{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+
+/* 清洗对比双栏 */
+.diff-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+@media (max-width:820px){.diff-grid{grid-template-columns:1fr}}
+
+/* 监控横幅与告警卡片 */
+.monitor-bar{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;
+  padding:13px 16px;border-radius:var(--r-lg);margin-bottom:16px;
+  background:var(--card);border:1px solid var(--line);box-shadow:var(--shadow-sm);
+}
+.health-badge{
+  display:inline-flex;align-items:center;gap:8px;font-family:var(--mono);
+  font-size:13px;font-weight:600;padding:4px 12px;border-radius:999px;
+  background:var(--surface);border:1px solid var(--line-2);color:var(--ink-2);
+}
+.health-badge .hdot{width:8px;height:8px;border-radius:50%;background:var(--ink-3)}
+.health-badge.healthy{background:var(--ok-soft);border-color:rgba(20,108,67,.28);color:var(--ok)}
+.health-badge.healthy .hdot{background:var(--ok)}
+.health-badge.degraded{background:var(--warn-soft);border-color:rgba(154,91,19,.28);color:var(--warn)}
+.health-badge.degraded .hdot{background:var(--warn)}
+.health-badge.unhealthy{background:var(--danger-soft);border-color:rgba(180,35,24,.30);color:var(--danger)}
+.health-badge.unhealthy .hdot{background:var(--danger)}
+
+.alert-list{display:flex;flex-direction:column;gap:8px;margin-bottom:16px}
+.alert-item{
+  padding:11px 14px;border-radius:var(--r-md);border:1px solid var(--line);
+  background:var(--surface);display:flex;flex-direction:column;gap:4px;font-size:13px;
+}
+.alert-item.critical{background:var(--danger-soft);border-color:rgba(180,35,24,.30)}
+.alert-item.warning{background:var(--warn-soft);border-color:rgba(154,91,19,.28)}
+.alert-item-head{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-weight:600}
+.alert-item-sug{font-size:12px;color:var(--ink-2)}
+
+.comp-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px}
+.comp-card{
+  background:var(--surface);border:1px solid var(--line);border-radius:9px;
+  padding:11px 13px;display:flex;flex-direction:column;gap:6px;
+}
+.comp-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.comp-name{font-family:var(--mono);font-size:12px;font-weight:600;color:var(--ink)}
+.comp-detail{font-size:12px;color:var(--ink-2);line-height:1.5;word-break:break-word}
+
+.empty-box{
+  padding:20px;text-align:center;color:var(--ink-3);font-size:13px;
+  background:var(--surface);border:1px dashed var(--line-2);border-radius:var(--r-md);
+}
 </style>
-<h1>知识库管理</h1><p>查看文档处理进度、发布版本与失败阶段。<a href="/ui">返回问答</a></p>
-<label for="token">访问令牌</label><input id="token" type="password" autocomplete="off" placeholder="输入管理员 Bearer Token">
-<button id="refresh">刷新</button><p id="notice" role="status" aria-live="polite"></p>
-<section><h2>发布与处理状态</h2><pre id="overview">点击刷新读取状态。</pre>
-<button id="retry" disabled>重试未完成的入库</button><small>重试会继续原任务，已完成阶段会复用；源文件或处理配置变化时会停止。</small>
-<details><summary>阶段详情</summary><pre id="stages"></pre></details></section>
-<section><h2>文档</h2><p id="count"></p><div class="scroll"><table><thead><tr><th>来源</th><th>状态</th><th>版本</th><th>处理阶段</th></tr></thead><tbody id="docs"></tbody></table></div>
-<button id="previous" disabled>上一页</button><button id="next" disabled>下一页</button></section>
-<section><h2>图谱证据定位</h2><label for="entity">实体名称</label><input id="entity" placeholder="如：镀金层厚度"><button id="graph">查看来源</button><pre id="graphResult"></pre></section>
+</head>
+<body>
+<a class="skip-link" href="#mainContent">跳转到运维工作台</a>
+
+<header class="topbar">
+  <div class="topbar-left">
+    <a class="brand" href="/manage">
+      <span class="brand-icon" aria-hidden="true">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#FAF9F6" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M5 7h7v4h7M5 17h5v-4h9"/>
+          <circle cx="5" cy="7" r="2" fill="#E5C07B" stroke="none"/>
+          <circle cx="19" cy="11" r="2" fill="#E5C07B" stroke="none"/>
+          <circle cx="5" cy="17" r="2" fill="#E5C07B" stroke="none"/>
+          <circle cx="19" cy="13" r="2" fill="#E5C07B" stroke="none"/>
+        </svg>
+      </span>
+      <span class="brand-name">PCB-RAG</span>
+      <span class="brand-sub">运维管理台</span>
+    </a>
+    <nav class="nav-tabs" aria-label="主导航">
+      <a class="nav-tab" href="/ui">知识问答</a>
+      <a class="nav-tab active" href="/manage" aria-current="page">运维管理</a>
+    </nav>
+  </div>
+  <div class="topbar-right">
+    <form class="token-inline" id="tokenForm">
+      <label for="token" style="font-size:11.5px;color:var(--ink-3);white-space:nowrap">令牌</label>
+      <input id="token" type="password" autocomplete="off" placeholder="管理员 Bearer Token">
+      <button class="ghost" id="clearToken" type="button" title="清除本机存储的凭据">清除</button>
+      <button class="primary" id="refresh" type="submit" style="padding:5px 11px;font-size:12.5px">连接并刷新</button>
+    </form>
+  </div>
+</header>
+
+<main class="container" id="mainContent">
+  <div class="notice" id="notice" role="status" aria-live="polite">
+    <span id="noticeText">输入管理员 Token 后点击「连接并刷新」，凭据与「知识问答」页共享本地存储。</span>
+    <span class="notice-right" id="noticeMeta"></span>
+  </div>
+
+  <div class="subtabs" role="tablist" aria-label="运维功能分区">
+    <button class="subtab active" role="tab" aria-selected="true" data-tab="overview" type="button">状态监控与总览</button>
+    <button class="subtab" role="tab" aria-selected="false" data-tab="documents" type="button">文档索引清单</button>
+    <button class="subtab" role="tab" aria-selected="false" data-tab="cleaning" type="button">输入数据清洗</button>
+    <button class="subtab" role="tab" aria-selected="false" data-tab="cleanup" type="button">存储清理与回收</button>
+    <button class="subtab" role="tab" aria-selected="false" data-tab="graph" type="button">图谱证据定位</button>
+  </div>
+
+  <!-- ========== TAB 1：状态监控与总览 ========== -->
+  <section class="pane active" id="pane-overview" role="tabpanel">
+    <div class="monitor-bar">
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:10px">
+        <span class="health-badge" id="overallHealthBadge"><span class="hdot"></span><span id="overallHealthText">待连接</span></span>
+        <span class="pill" id="uptimePill">运行时长：—</span>
+        <span class="pill" id="alertCountPill">告警：0</span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--ink-2)">
+          自动刷新
+          <select class="field mono" id="autoRefreshSelect" style="padding:4px 8px;font-size:12px">
+            <option value="0" selected>关闭</option>
+            <option value="5">每 5s</option>
+            <option value="15">每 15s</option>
+            <option value="30">每 30s</option>
+          </select>
+        </label>
+        <button class="outline" id="btnDeepProbe" type="button" style="padding:5px 11px;font-size:12.5px">深度探活</button>
+        <a class="outline" href="/metrics/prometheus" target="_blank" rel="noopener" style="padding:5px 11px;font-size:12.5px;text-decoration:none">Prometheus 指标</a>
+      </div>
+    </div>
+
+    <div id="alertsPanel" class="alert-list"></div>
+
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-label">实时并发与请求吞吐</div>
+        <div class="kpi-val" id="kpiTraffic">—</div>
+        <div class="kpi-sub" id="kpiTrafficSub">排队：— · 5m 5xx：—</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">已发布版本与文档数</div>
+        <div class="kpi-val" id="kpiRevision">—</div>
+        <div class="kpi-sub" id="kpiCollection">集合：— · 文档：—</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">进程内存与磁盘余量</div>
+        <div class="kpi-val" id="kpiResources">—</div>
+        <div class="kpi-sub" id="kpiDiskSub">磁盘：— · 日志：—</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">活跃会话与缓存命中</div>
+        <div class="kpi-val" id="kpiSessions">—</div>
+        <div class="kpi-sub" id="kpiIndexReady">上一回滚版：—</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>组件健康探针矩阵（9 项核心子系统）</h2>
+        <span class="pill" id="mcpBadge">MCP /mcp</span>
+      </div>
+      <div class="comp-grid" id="compGrid">
+        <div class="empty-box" style="grid-column:1/-1">连接后自动检测向量索引、词法索引、精排熔断、图谱、目录树、会话池、并发边界与磁盘健康度。</div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <div class="card-head">
+          <h2>发布流水线与中断重试</h2>
+          <div style="display:flex;gap:8px;align-items:center">
+            <span class="pill" id="kpiJobPill">idle</span>
+            <span class="pill accent" id="pollBadge" style="display:none">自动轮询中</span>
+            <button class="primary" id="retry" type="button" disabled>重试未完成的入库</button>
+          </div>
+        </div>
+        <p class="card-desc">重试会从断点继续原任务并复用已完成阶段；若源文件或切分/清理配置变化则会安全停止。</p>
+        <div id="stagesTableWrap"><div class="empty-box">点击「连接并刷新」读取发布阶段状态。</div></div>
+        <details>
+          <summary>查看原始状态与存储指纹 JSON</summary>
+          <pre class="code" id="stagesRaw">{}</pre>
+        </details>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>运行时延迟分位与计数器（/metrics）</h2>
+          <button class="outline" id="refreshMetrics" type="button" style="padding:5px 10px;font-size:12px">刷新指标</button>
+        </div>
+        <div id="metricsCounters" class="check-grid" style="margin-bottom:12px"></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>指标项</th><th>样本</th><th>均值</th><th>P50</th><th>P95</th><th>P99</th></tr></thead>
+            <tbody id="metricsHists"><tr><td colspan="6" style="color:var(--ink-3)">暂无延迟统计样本。</td></tr></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h2>近期错误与慢请求追踪（/api/admin/monitoring/traces）</h2>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="outline trace-filter active" data-mode="all" type="button" style="padding:4px 10px;font-size:12px">全部记录</button>
+          <button class="outline trace-filter" data-mode="errors" type="button" style="padding:4px 10px;font-size:12px">仅错误</button>
+          <button class="outline trace-filter" data-mode="slow" type="button" style="padding:4px 10px;font-size:12px">仅慢请求</button>
+        </div>
+      </div>
+      <div id="httpErrorsBox" style="margin-bottom:12px"></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>时间</th><th>Span / 事件</th><th>状态</th><th>耗时 (ms)</th><th>Trace ID</th><th>明细 / 错误</th></tr></thead>
+          <tbody id="tracesBody"><tr><td colspan="6" style="color:var(--ink-3)">连接后加载近期链路追踪与错误事件。</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== TAB 2：文档索引清单 ========== -->
+  <section class="pane" id="pane-documents" role="tabpanel">
+    <div class="card">
+      <div class="card-head">
+        <h2>文档处理阶段清单</h2>
+        <span class="pill" id="docCount">共 0 份</span>
+      </div>
+      <div class="toolbar">
+        <input class="field" id="docSearch" placeholder="按文件路径过滤当前页…" style="min-width:240px;flex:1;max-width:380px">
+        <select class="field" id="docStatusFilter" aria-label="按文档状态筛选">
+          <option value="all">全部状态</option>
+          <option value="published">已发布 (published)</option>
+          <option value="processing">处理中 (processing)</option>
+          <option value="removed_on_publish">待下线 (removed_on_publish)</option>
+        </select>
+        <div style="margin-left:auto;display:flex;gap:8px;align-items:center">
+          <span style="font-family:var(--mono);font-size:12px;color:var(--ink-3)" id="pageInfo">第 1 页</span>
+          <button class="outline" id="previous" type="button" disabled>上一页</button>
+          <button class="outline" id="next" type="button" disabled>下一页</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>文档路径</th><th>状态</th><th>版本</th><th>Chunks</th><th>Vectors</th><th>Lexical</th><th>Graph</th></tr></thead>
+          <tbody id="docs"><tr><td colspan="7" style="color:var(--ink-3)">连接后加载文档处理明细。</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- ========== TAB 3：输入数据清洗预览 (/api/admin/cleaning/preview) ========== -->
+  <section class="pane" id="pane-cleaning" role="tabpanel">
+    <div class="card">
+      <div class="card-head">
+        <h2>输入数据清理框架只读预览</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="outline" id="fillCleaningSample" type="button">填入 PCB 脏文本示例</button>
+          <button class="primary" id="runTextCleaning" type="button">试清洗下方文本</button>
+          <button class="outline" id="runDirCleaning" type="button">只读体检 DATA_DIR 目录</button>
+        </div>
+      </div>
+      <p class="card-desc">直连 <code>POST /api/admin/cleaning/preview</code>，全程只读不改写磁盘文件。支持验证编码/OCR/国标号/小数/表格规整效果与质量门控判定。</p>
+
+      <div class="toolbar">
+        <label style="display:inline-flex;align-items:center;gap:8px;font-size:13px">
+          配置档案
+          <select class="field mono" id="cleanProfile">
+            <option value="pcb_standard" selected>pcb_standard（PCB 标准默认）</option>
+            <option value="minimal">minimal（最小无损清理）</option>
+            <option value="strict">strict（严格质检 + PII 脱敏）</option>
+          </select>
+        </label>
+        <span style="font-size:12px;color:var(--ink-3)">勾选需要临时禁用的阶段：</span>
+      </div>
+      <div class="check-grid" id="disableStageChecks">
+        <label class="check-chip"><input type="checkbox" value="encoding_repair"> encoding_repair</label>
+        <label class="check-chip"><input type="checkbox" value="unicode_normalize"> unicode_normalize</label>
+        <label class="check-chip"><input type="checkbox" value="ocr_garbage"> ocr_garbage</label>
+        <label class="check-chip"><input type="checkbox" value="pcb_standard_repair"> pcb_standard_repair</label>
+        <label class="check-chip"><input type="checkbox" value="noise_filter"> noise_filter</label>
+        <label class="check-chip"><input type="checkbox" value="table_and_layout"> table_and_layout</label>
+        <label class="check-chip"><input type="checkbox" value="whitespace_polish"> whitespace_polish</label>
+        <label class="check-chip"><input type="checkbox" value="privacy_scrub"> privacy_scrub</label>
+      </div>
+
+      <div class="diff-grid">
+        <div>
+          <label for="cleanInput" style="display:block;font-size:12.5px;font-weight:600;margin-bottom:6px;color:var(--ink-2)">待清洗原文输入</label>
+          <textarea class="field mono" id="cleanInput" placeholder="粘贴包含 OCR 缺陷、乱码、重复页眉或表格的 PCB 规范文本，点击「试清洗下方文本」…"></textarea>
+        </div>
+        <div>
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+            <span style="font-size:12.5px;font-weight:600;color:var(--ink-2)">清洗后输出预览</span>
+            <span id="cleanDecisionBadge" class="pill">待执行</span>
+          </div>
+          <textarea class="field mono" id="cleanOutput" readonly placeholder="清洗结果将在此显示…"></textarea>
+        </div>
+      </div>
+
+      <div id="cleanSummaryArea" style="margin-top:16px"></div>
+      <details>
+        <summary>查看完整清理审计 JSON</summary>
+        <pre class="code" id="cleanRaw">{}</pre>
+      </details>
+    </div>
+  </section>
+
+  <!-- ========== TAB 4：存储清理与版本回收 (/api/admin/cleanup*) ========== -->
+  <section class="pane" id="pane-cleanup" role="tabpanel">
+    <div class="card">
+      <div class="card-head">
+        <h2>存储清理与版本回收</h2>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="ghost" id="selectAllTargets" type="button">全选 9 项</button>
+          <button class="ghost" id="selectSafeTargets" type="button">仅选安全运行时项</button>
+          <button class="outline" id="cleanupPreview" type="button">只读预览（Dry-Run）</button>
+          <button class="danger-btn" id="cleanupExecute" type="button">执行清理…</button>
+        </div>
+      </div>
+      <p class="card-desc">默认受保护项包含当前发布版（active）、上一回滚版（previous）及活跃待发布任务，仅回收历史死快照、旧向量行、孤儿图集合、过期缓存/会话与超限日志。</p>
+
+      <div class="check-grid" id="cleanupTargets">
+        <label class="check-chip"><input type="checkbox" value="snapshots" checked> snapshots（快照）</label>
+        <label class="check-chip"><input type="checkbox" value="migrations" checked> migrations（迁移残件）</label>
+        <label class="check-chip"><input type="checkbox" value="vectors" checked> vectors（旧向量行）</label>
+        <label class="check-chip"><input type="checkbox" value="graph_collections" checked> graph_collections（孤儿图集）</label>
+        <label class="check-chip"><input type="checkbox" value="multivector" checked> multivector（旧视觉向量）</label>
+        <label class="check-chip"><input type="checkbox" value="caches" checked> caches（过期缓存）</label>
+        <label class="check-chip"><input type="checkbox" value="sessions" checked> sessions（过期会话）</label>
+        <label class="check-chip"><input type="checkbox" value="logs" checked> logs（日志滚动）</label>
+        <label class="check-chip"><input type="checkbox" value="rerank_db" checked> rerank_db（重排计费库）</label>
+      </div>
+
+      <div class="toolbar">
+        <label style="display:inline-flex;align-items:center;gap:6px;font-size:12.5px">
+          保留快照数 <input class="field mono" id="keepSnapshots" type="number" min="0" max="100" value="2" style="width:72px">
+        </label>
+        <label class="check-chip"><input type="checkbox" id="keepPrevious" checked> 强制保留 previous 回滚版</label>
+        <label class="check-chip"><input type="checkbox" id="clearStalePending"> 清理超期废弃 pending 指针</label>
+        <label class="check-chip"><input type="checkbox" id="vacuumSqlite" checked> SQLite VACUUM 整理</label>
+      </div>
+
+      <div class="confirm-bar" id="cleanupConfirmBar">
+        <span>确认按以上所选目标执行真实存储清理？当前 active 与已勾选保留的 previous 版本受保护。</span>
+        <div style="display:flex;gap:8px">
+          <button class="outline" id="cleanupCancelConfirm" type="button">取消</button>
+          <button class="danger-btn" id="cleanupDoExecute" type="button" style="background:var(--danger);color:#fff">确认立即执行</button>
+        </div>
+      </div>
+
+      <div id="cleanupVisual"><div class="empty-box">点击「只读预览（Dry-Run）」扫描各模块可回收对象与空间。</div></div>
+      <details>
+        <summary>查看清理接口完整 JSON</summary>
+        <pre class="code" id="cleanupResult">{}</pre>
+      </details>
+    </div>
+  </section>
+
+  <!-- ========== TAB 5：图谱证据定位 (/api/graph/neighbors) ========== -->
+  <section class="pane" id="pane-graph" role="tabpanel">
+    <div class="card">
+      <div class="card-head">
+        <h2>知识图谱实体邻域与原文溯源</h2>
+      </div>
+      <p class="card-desc">直连 <code>GET /api/graph/neighbors</code>，严格按当前访问主体的 ACL 权限过滤并返回可追溯原文来源。</p>
+      <form class="toolbar" id="graphForm">
+        <input class="field" id="entity" placeholder="输入 PCB 实体名（如：镀金层厚度、特征阻抗、覆铜板）" style="min-width:260px;flex:1;max-width:460px">
+        <button class="primary" id="graphBtn" type="submit">查询邻域</button>
+        <button class="ghost graph-sample" type="button" data-entity="镀金层厚度">镀金层厚度</button>
+        <button class="ghost graph-sample" type="button" data-entity="阻抗控制">阻抗控制</button>
+        <button class="ghost graph-sample" type="button" data-entity="孔壁铜厚">孔壁铜厚</button>
+      </form>
+      <div id="graphVisual"><div class="empty-box">输入实体名称后查看图谱节点属性、一跳关系与原文证据。</div></div>
+      <details>
+        <summary>查看原始图谱 JSON</summary>
+        <pre class="code" id="graphResult">{}</pre>
+      </details>
+    </div>
+  </section>
+</main>
+
 <script>
-let offset=0,total=0,refreshId=0;const $=id=>document.getElementById(id);
-async function request(path,method='GET'){
- const response=await fetch(path,{method,headers:{Authorization:'Bearer '+$('token').value.trim()}});
- const data=await response.json();if(!response.ok)throw Error(data.detail||('请求失败 '+response.status));return data;
-}
-async function refresh(){
- const id=++refreshId,requestedOffset=offset;
- $('notice').textContent='正在读取…';
- try{const [state,list]=await Promise.all([request('/api/admin/status'),request('/api/admin/documents?offset='+requestedOffset+'&limit=50')]);
- if(id!==refreshId)return;
- total=list.total;
- $('overview').textContent='当前集合：'+(state.collection||'旧版集合')+'\n已发布版本：'+state.revision+'\n文档数：'+state.documents+'\n待完成版本：'+(state.pending_revision||'无')+'\n后台任务：'+state.job.status;
- $('stages').textContent=JSON.stringify({storage_revisions:state.storage_revisions,stages:state.stages},null,2);
- $('retry').disabled=!state.retry_available||state.job.status==='running';$('docs').replaceChildren();
- for(const doc of list.documents){const row=document.createElement('tr');for(const value of [doc.source_path,doc.status,doc.revision||'待发布',JSON.stringify(doc.stages)]){const cell=document.createElement('td');cell.textContent=value;row.append(cell)}$('docs').append(row)}
- $('count').textContent='共 '+total+' 份，当前显示 '+list.documents.length+' 份';$('previous').disabled=requestedOffset===0;$('next').disabled=requestedOffset+50>=total;$('notice').textContent='状态已更新。';
- }catch(error){if(id===refreshId)$('notice').textContent=error.message}
-}
-$('refresh').onclick=()=>refresh();
-$('previous').onclick=()=>{if(offset===0)return;offset=Math.max(0,offset-50);refresh()};
-$('next').onclick=()=>{if(offset+50>=total)return;offset+=50;refresh()};
-$('retry').onclick=async()=>{
- $('retry').disabled=true;
- try{await request('/api/admin/retry','POST')}catch(error){$('notice').textContent=error.message;$('retry').disabled=false;return}
- await refresh();
-};
-$('graph').onclick=async()=>{try{$('graphResult').textContent=JSON.stringify(await request('/api/graph/neighbors?entity='+encodeURIComponent($('entity').value)),null,2)}catch(error){$('notice').textContent=error.message}};
+(function(){
+  "use strict";
+
+  var TOKEN_KEY = "pcb_rag_token";
+  var offset = 0;
+  var total = 0;
+  var pageLimit = 50;
+  var currentDocs = [];
+  var refreshId = 0;
+  var pollTimer = null;
+  var autoRefreshTimer = null;
+  var traceFilterMode = "all";
+
+  function $(id){ return document.getElementById(id); }
+  function esc(s){
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function fmtBytes(b){
+    var n = Number(b) || 0;
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+    return (n / (1024 * 1024)).toFixed(2) + " MB";
+  }
+  function fmtUptime(sec){
+    var s = Math.max(0, Math.floor(Number(sec) || 0));
+    if (s < 60) return s + "s";
+    var m = Math.floor(s / 60);
+    if (m < 60) return m + "m " + (s % 60) + "s";
+    var h = Math.floor(m / 60);
+    return h + "h " + (m % 60) + "m";
+  }
+  function fmtTs(ts){
+    if (!ts) return "—";
+    try { return new Date(Number(ts) * 1000).toTimeString().slice(0, 8); } catch (e) { return "—"; }
+  }
+
+  function setNotice(kind, text, meta){
+    var box = $("notice");
+    box.className = "notice" + (kind ? " " + kind : "");
+    $("noticeText").textContent = text;
+    $("noticeMeta").textContent = meta || "";
+  }
+
+  function formatApiError(payload, status){
+    if (payload && payload.detail !== undefined) {
+      if (typeof payload.detail === "string") return payload.detail;
+      if (Array.isArray(payload.detail)) {
+        return payload.detail.map(function(item){
+          var loc = Array.isArray(item.loc) ? item.loc.slice(1).join(".") : "";
+          return (loc ? loc + ": " : "") + (item.msg || JSON.stringify(item));
+        }).join("；");
+      }
+      if (typeof payload.detail === "object") return JSON.stringify(payload.detail);
+    }
+    if (status === 401) return "鉴权失败（401）：Token 缺失或无效";
+    if (status === 403) return "权限不足（403）：当前接口需要管理员角色身份";
+    if (status === 409) return "操作冲突（409）：请检查是否有正在运行的入库任务";
+    return "请求失败（HTTP " + status + "）";
+  }
+
+  async function request(path, method, body){
+    var token = $("token").value.trim();
+    var headers = {};
+    if (token) headers["Authorization"] = "Bearer " + token;
+    var opts = { method: method || "GET", headers: headers, cache: "no-store" };
+    if (body !== undefined && body !== null) {
+      headers["Content-Type"] = "application/json";
+      opts.body = JSON.stringify(body);
+    }
+    var res = await fetch(path, opts);
+    var ct = res.headers.get("content-type") || "";
+    var data = null;
+    if (ct.indexOf("application/json") >= 0) {
+      try { data = await res.json(); } catch (e) {}
+    } else {
+      try { var t = await res.text(); if (t) data = { detail: t.slice(0, 300) }; } catch (e) {}
+    }
+    if (!res.ok) {
+      var err = new Error(formatApiError(data, res.status));
+      err.status = res.status;
+      throw err;
+    }
+    return data;
+  }
+
+  function stagePill(status){
+    var st = String(status || "pending");
+    var cls = st === "complete" || st === "completed" || st === "published" ? "ok"
+            : st === "failed" || st === "error" || st === "removed_on_publish" ? "err"
+            : st === "running" || st === "processing" ? "accent" : "warn";
+    return '<span class="pill ' + cls + '">' + esc(st) + "</span>";
+  }
+
+  /* ---------- Tab 切换 ---------- */
+  Array.prototype.forEach.call(document.querySelectorAll(".subtab"), function(btn){
+    btn.addEventListener("click", function(){
+      var tab = btn.getAttribute("data-tab");
+      Array.prototype.forEach.call(document.querySelectorAll(".subtab"), function(b){
+        var active = b === btn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      Array.prototype.forEach.call(document.querySelectorAll(".pane"), function(p){
+        p.classList.toggle("active", p.id === "pane-" + tab);
+      });
+    });
+  });
+
+  /* ---------- 状态监控、组件探针、告警与指标 ---------- */
+  var COMP_LABELS = {
+    vector_index: "向量索引 (Vector)",
+    lexical_index: "词法索引 (BM25)",
+    reranker: "精排模型 (Rerank)",
+    graph_rag: "知识图谱 (GraphRAG)",
+    modern_rag: "Modern RAG 增强",
+    session_store: "会话池 (Session)",
+    ingestion_pipeline: "入库发布流水线",
+    request_boundary: "并发与排队边界",
+    runtime_resources: "进程内存与磁盘"
+  };
+
+  function compPill(st){
+    var cls = st === "ok" ? "ok" : st === "degraded" ? "warn" : st === "down" ? "err" : "";
+    return '<span class="pill ' + cls + '">' + esc(st || "unknown") + "</span>";
+  }
+
+  function renderMonitoringSnapshot(mon){
+    if (!mon) return;
+    var overall = mon.status || "healthy";
+    var badge = $("overallHealthBadge");
+    badge.className = "health-badge " + overall;
+    $("overallHealthText").textContent = overall === "healthy" ? "HEALTHY · 正常" : overall === "degraded" ? "DEGRADED · 降级" : "UNHEALTHY · 异常";
+    $("uptimePill").textContent = "运行时长：" + fmtUptime(mon.uptime_seconds);
+
+    var alerts = Array.isArray(mon.alerts) ? mon.alerts : [];
+    var alertPill = $("alertCountPill");
+    alertPill.className = "pill " + (alerts.some(function(a){ return a.severity === "critical"; }) ? "err" : alerts.length ? "warn" : "ok");
+    alertPill.textContent = alerts.length ? ("告警：" + alerts.length + " 项") : "告警：0";
+
+    if (alerts.length) {
+      $("alertsPanel").innerHTML = alerts.map(function(a){
+        var sevCls = a.severity === "critical" ? "critical" : "warning";
+        return '<div class="alert-item ' + sevCls + '">' +
+          '<div class="alert-item-head">' +
+            '<span class="pill ' + (a.severity === "critical" ? "err" : "warn") + '">' + esc(a.severity.toUpperCase()) + "</span>" +
+            '<span style="font-family:var(--mono);font-size:12px">' + esc(a.code) + "</span>" +
+            '<span>' + esc(a.message) + "</span>" +
+          "</div>" +
+          (a.suggestion ? '<div class="alert-item-sug">建议：' + esc(a.suggestion) + "</div>" : "") +
+        "</div>";
+      }).join("");
+    } else {
+      $("alertsPanel").innerHTML = "";
+    }
+
+    var tf = mon.traffic || {};
+    var win5 = tf.window_5m || {};
+    $("kpiTraffic").textContent = String(tf.inflight || 0) + " / " + String(tf.max_concurrent || 8) + " · " + String(tf.rpm_1m || 0) + " rpm";
+    $("kpiTrafficSub").textContent = "排队 " + (tf.queued || 0) + "/" + (tf.max_queued || 16) + " · 5m 5xx率 " + (win5.error_5xx_rate_pct || 0) + "%";
+
+    var ing = mon.ingestion || {};
+    $("kpiRevision").textContent = ing.revision || "legacy";
+    $("kpiCollection").textContent = "集合：" + (ing.collection || "默认") + " · 文档：" + (ing.documents != null ? ing.documents : total);
+
+    var res = mon.resources || {};
+    var disk = res.disk || {};
+    var files = res.files || {};
+    $("kpiResources").textContent = (res.rss_mb != null ? (res.rss_mb + " MB") : "N/A") + " RSS";
+    $("kpiDiskSub").textContent = "磁盘余 " + (disk.free_gb != null ? (disk.free_gb + "GB (" + disk.free_pct + "%)") : "N/A") + " · 日志 " + fmtBytes(files.trace_log_bytes || 0);
+
+    var sm = mon.session_manager || {};
+    var cache = mon.cache || {};
+    var cacheHits = Object.keys(cache).reduce(function(acc, k){ return acc + (Number((cache[k] || {}).hits || 0) || 0); }, 0);
+    $("kpiSessions").textContent = String(sm.active_sessions != null ? sm.active_sessions : 0) + " 会话 · " + cacheHits + " 命中";
+    $("kpiIndexReady").textContent = "上一回滚版：" + (ing.previous_revision || "无");
+
+    var mr = mon.modern_rag || {};
+    $("mcpBadge").textContent = "MCP " + (mr.mcp_http_endpoint || "/mcp") + (mon.probed ? " · 已探活" : "");
+
+    var comps = mon.components || {};
+    var compKeys = Object.keys(comps);
+    $("compGrid").innerHTML = compKeys.map(function(k){
+      var c = comps[k] || {};
+      var lat = c.latency_ms != null ? (' <span style="color:var(--ink-3)">(' + esc(c.latency_ms) + 'ms)</span>') : "";
+      return '<div class="comp-card">' +
+        '<div class="comp-head"><span class="comp-name">' + esc(COMP_LABELS[k] || k) + "</span>" + compPill(c.status) + "</div>" +
+        '<div class="comp-detail">' + esc(c.detail || "—") + lat + "</div>" +
+      "</div>";
+    }).join("");
+
+    renderMetricsData(mon.metrics || {});
+  }
+
+  function renderMetricsData(snap){
+    var counters = snap.counters || {};
+    var cKeys = Object.keys(counters);
+    $("metricsCounters").innerHTML = cKeys.length
+      ? cKeys.map(function(k){ return '<span class="pill">' + esc(k) + ": <b>" + esc(counters[k]) + "</b></span>"; }).join("")
+      : '<span class="pill">尚无计数器记录</span>';
+
+    var hists = snap.histograms || {};
+    var hKeys = Object.keys(hists);
+    $("metricsHists").innerHTML = hKeys.length
+      ? hKeys.map(function(k){
+          var h = hists[k] || {};
+          function f(v){ return v == null ? "—" : Number(v).toFixed(1); }
+          return "<tr><td style='font-family:var(--mono)'>" + esc(k) + "</td><td>" + esc(h.count || 0) +
+            "</td><td>" + f(h.mean) + "</td><td>" + f(h.p50) + "</td><td>" + f(h.p95) + "</td><td>" + f(h.p99) + "</td></tr>";
+        }).join("")
+      : '<tr><td colspan="6" style="color:var(--ink-3)">暂无延迟分位统计样本。</td></tr>';
+  }
+
+  async function refreshMetrics(){
+    try {
+      renderMetricsData(await request("/metrics", "GET"));
+    } catch (e) {}
+  }
+
+  async function refreshTraces(){
+    try {
+      var qs = "?limit=30&only_errors=" + (traceFilterMode === "errors" ? "true" : "false") +
+               "&only_slow=" + (traceFilterMode === "slow" ? "true" : "false");
+      var data = await request("/api/admin/monitoring/traces" + qs, "GET");
+      var errs = Array.isArray(data.http_errors) ? data.http_errors : [];
+      if (errs.length) {
+        $("httpErrorsBox").innerHTML = '<div class="check-grid">' +
+          '<span class="pill err">近期 HTTP 异常：' + errs.length + " 条</span>" +
+          errs.slice(0, 4).map(function(e){
+            return '<span class="pill warn">' + esc(e.status) + " " + esc(e.method) + " " + esc(e.path) + " (" + esc(e.duration_ms) + "ms)</span>";
+          }).join("") +
+        "</div>";
+      } else {
+        $("httpErrorsBox").innerHTML = "";
+      }
+      var rows = Array.isArray(data.traces) ? data.traces : [];
+      $("tracesBody").innerHTML = rows.length
+        ? rows.map(function(r){
+            var st = r.status || r.level || "ok";
+            var stCls = st === "error" ? "err" : (r.slow || st === "warning") ? "warn" : "ok";
+            var detail = r.error || (r.attributes ? JSON.stringify(r.attributes).slice(0, 120) : "—");
+            return "<tr>" +
+              "<td style='font-family:var(--mono);font-size:12px'>" + esc(fmtTs(r.ts)) + "</td>" +
+              "<td style='font-family:var(--mono);font-size:12px'>" + esc(r.name || "—") + (r.slow ? ' <span class="pill warn">SLOW</span>' : "") + "</td>" +
+              '<td><span class="pill ' + stCls + '">' + esc(st) + "</span></td>" +
+              "<td style='font-family:var(--mono)'>" + (r.duration_ms != null ? esc(r.duration_ms) : "—") + "</td>" +
+              "<td style='font-family:var(--mono);font-size:11.5px'>" + esc(String(r.trace_id || "—").slice(0, 12)) + "</td>" +
+              "<td style='font-size:12px;color:var(--ink-2)'>" + esc(detail) + "</td>" +
+            "</tr>";
+          }).join("")
+        : '<tr><td colspan="6" style="color:var(--ink-3)">当前筛选条件下无追踪记录。</td></tr>';
+    } catch (e) {}
+  }
+
+  function renderStagesTable(stages){
+    var keys = Object.keys(stages || {});
+    if (!keys.length) {
+      $("stagesTableWrap").innerHTML = '<div class="empty-box">当前没有进行中或待恢复的 pending 阶段。</div>';
+      return;
+    }
+    var rows = keys.map(function(k){
+      var item = stages[k] || {};
+      return "<tr><td style='font-family:var(--mono)'>" + esc(k) + "</td><td>" + stagePill(item.status) +
+        "</td><td style='font-family:var(--mono);font-size:12px;color:var(--ink-2)'>" + esc(item.error || item.updated_at || "—") + "</td></tr>";
+    }).join("");
+    $("stagesTableWrap").innerHTML =
+      '<div class="table-wrap"><table><thead><tr><th>阶段</th><th>状态</th><th>说明 / 错误</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
+  }
+
+  function renderDocsTable(){
+    var q = $("docSearch").value.trim().toLowerCase();
+    var stFilter = $("docStatusFilter").value;
+    var filtered = currentDocs.filter(function(doc){
+      if (stFilter !== "all" && doc.status !== stFilter) return false;
+      if (q && String(doc.source_path || "").toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+    if (!filtered.length) {
+      $("docs").innerHTML = '<tr><td colspan="7" style="color:var(--ink-3)">当前筛选条件下无匹配文档。</td></tr>';
+      return;
+    }
+    $("docs").innerHTML = filtered.map(function(doc){
+      var st = doc.stages || {};
+      return "<tr>" +
+        "<td style='font-family:var(--mono);font-size:12px'>" + esc(doc.source_path) + "</td>" +
+        "<td>" + stagePill(doc.status) + "</td>" +
+        "<td style='font-family:var(--mono);font-size:12px'>" + esc(doc.revision || "待发布") + "</td>" +
+        "<td>" + stagePill(st.chunks) + "</td>" +
+        "<td>" + stagePill(st.vectors) + "</td>" +
+        "<td>" + stagePill(st.lexical) + "</td>" +
+        "<td>" + stagePill(st.graph) + "</td>" +
+      "</tr>";
+    }).join("");
+  }
+
+  function scheduleJobPoll(running){
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    $("pollBadge").style.display = running ? "inline-flex" : "none";
+    if (running) {
+      pollTimer = setInterval(function(){ refresh(true); }, 3000);
+    }
+  }
+
+  async function refresh(silent, deepProbe){
+    var id = ++refreshId;
+    var requestedOffset = offset;
+    var token = $("token").value.trim();
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+
+    if (!silent) setNotice("", deepProbe ? "正在执行深度探活与全链路监控采集…" : "正在从服务端读取监控快照与文档清单…", "");
+
+    try {
+      var results = await Promise.all([
+        request("/api/admin/monitoring" + (deepProbe ? "?probe=true" : "")),
+        request("/api/admin/documents?offset=" + requestedOffset + "&limit=" + pageLimit)
+      ]);
+      if (id !== refreshId) return;
+      var mon = results[0];
+      var list = results[1];
+      var state = mon.ingestion || {};
+
+      total = Number(list.total) || 0;
+      currentDocs = Array.isArray(list.documents) ? list.documents : [];
+
+      renderMonitoringSnapshot(mon);
+
+      var jobStatus = (state.job && state.job.status) || "idle";
+      var jobPill = $("kpiJobPill");
+      jobPill.className = "pill " + (jobStatus === "running" ? "accent" : jobStatus === "failed" ? "err" : "ok");
+      jobPill.textContent = "job: " + jobStatus;
+
+      renderStagesTable(state.stages);
+      $("stagesRaw").textContent = JSON.stringify({
+        published_at: state.published_at,
+        storage_revisions: state.storage_revisions,
+        pipeline: state.pipeline,
+        job: state.job,
+        stages: state.stages
+      }, null, 2);
+
+      $("retry").disabled = !state.retry_available || jobStatus === "running";
+      scheduleJobPoll(jobStatus === "running");
+
+      renderDocsTable();
+      refreshTraces();
+
+      $("docCount").textContent = "共 " + total + " 份 · 本页 " + currentDocs.length + " 份";
+      var curPage = Math.floor(requestedOffset / pageLimit) + 1;
+      var maxPage = Math.max(1, Math.ceil(total / pageLimit));
+      $("pageInfo").textContent = "第 " + curPage + " / " + maxPage + " 页";
+      $("previous").disabled = requestedOffset === 0;
+      $("next").disabled = requestedOffset + pageLimit >= total;
+
+      setNotice(
+        mon.status === "healthy" ? "ok" : mon.status === "degraded" ? "warn" : "err",
+        deepProbe ? "深度探活完成，全链路监控数据已同步。" : "监控与管理数据已同步。",
+        "更新于 " + new Date().toTimeString().slice(0, 8)
+      );
+    } catch (error) {
+      if (id !== refreshId) return;
+      scheduleJobPoll(false);
+      var kind = error.status === 401 || error.status === 403 ? "err" : "warn";
+      setNotice(kind, error.message, error.status ? ("HTTP " + error.status) : "");
+    }
+  }
+
+  /* ---------- 输入数据清理预览 (/api/admin/cleaning/preview) ---------- */
+  function getDisabledStages(){
+    return Array.prototype.slice.call(document.querySelectorAll("#disableStageChecks input:checked"))
+      .map(function(el){ return el.value; });
+  }
+
+  function renderCleaningSummary(res){
+    $("cleanRaw").textContent = JSON.stringify(res, null, 2);
+    if (res.mode === "text") {
+      $("cleanOutput").value = res.cleaned_text || "";
+      var dec = res.decision || "accept";
+      var badge = $("cleanDecisionBadge");
+      badge.className = "pill " + (dec === "accept" ? "ok" : dec === "warn" ? "warn" : "err");
+      badge.textContent = dec + " · 得分 " + ((res.quality && res.quality.score != null) ? res.quality.score : "—");
+
+      var stages = Array.isArray(res.stages) ? res.stages : [];
+      var rows = stages.map(function(s){
+        return "<tr><td style='font-family:var(--mono)'>" + esc(s.stage) + "</td><td>" +
+          (s.changed ? '<span class="pill accent">已修正</span>' : '<span class="pill">无变更</span>') +
+          "</td><td>" + esc(s.edits) + "</td><td>" + esc(s.chars_before) + " → " + esc(s.chars_after) +
+          "</td><td>" + esc(s.elapsed_ms) + " ms</td></tr>";
+      }).join("");
+      var reasons = (res.reasons || []).concat(res.warnings || []);
+      $("cleanSummaryArea").innerHTML =
+        '<div class="check-grid">' +
+          '<span class="pill accent">字符：' + esc(res.chars_before) + " → " + esc(res.chars_after) + "</span>" +
+          '<span class="pill">编码：' + esc(res.encoding || "utf-8") + "</span>" +
+          '<span class="pill">耗时：' + esc(res.elapsed_ms) + " ms</span>" +
+          (reasons.length ? '<span class="pill warn">提示：' + esc(reasons.join(" / ")) + "</span>" : "") +
+        "</div>" +
+        '<div class="table-wrap"><table><thead><tr><th>阶段</th><th>状态</th><th>修改计数</th><th>字符变化</th><th>耗时</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
+    } else {
+      var t = res.totals || {};
+      var edits = res.stage_edits || {};
+      var editChips = Object.keys(edits).map(function(k){
+        return '<span class="pill">' + esc(k) + ": " + esc(edits[k]) + "</span>";
+      }).join("");
+      var issues = (res.files || []).filter(function(f){ return f.decision !== "accept"; });
+      var issueRows = issues.length
+        ? issues.map(function(f){
+            return "<tr><td style='font-family:var(--mono);font-size:12px'>" + esc(f.source_path) + "</td><td>" +
+              stagePill(f.decision) + "</td><td>" + esc((f.quality && f.quality.score) || "—") +
+              "</td><td>" + esc((f.reasons || []).concat(f.warnings || []).join("；") || "—") + "</td></tr>";
+          }).join("")
+        : '<tr><td colspan="4" style="color:var(--ok)">全部文档质量与去重体检均通过！</td></tr>';
+      $("cleanDecisionBadge").className = "pill ok";
+      $("cleanDecisionBadge").textContent = "目录体检完成";
+      $("cleanSummaryArea").innerHTML =
+        '<div class="kpi-grid" style="margin-bottom:12px">' +
+          '<div class="kpi"><div class="kpi-label">扫描文档数</div><div class="kpi-val">' + esc(t.scanned_files || 0) + '</div><div class="kpi-sub">杂散文件：' + esc(t.stray_files || 0) + '</div></div>' +
+          '<div class="kpi"><div class="kpi-label">通过 / 预警</div><div class="kpi-val">' + esc(t.accepted || 0) + " / " + esc(t.warned || 0) + '</div><div class="kpi-sub">隔离：' + esc(t.quarantined || 0) + '</div></div>' +
+          '<div class="kpi"><div class="kpi-label">字符变化</div><div class="kpi-val">' + esc(t.chars_after || 0) + '</div><div class="kpi-sub">清洗前：' + esc(t.chars_before || 0) + '</div></div>' +
+          '<div class="kpi"><div class="kpi-label">近重复提示对</div><div class="kpi-val">' + esc((res.near_duplicate_hints || []).length) + '</div><div class="kpi-sub">耗时：' + esc(res.elapsed_ms) + ' ms</div></div>' +
+        "</div>" +
+        '<div class="check-grid">' + editChips + "</div>" +
+        '<div class="table-wrap"><table><thead><tr><th>预警/隔离文档</th><th>判定</th><th>质量分</th><th>原因与提示</th></tr></thead><tbody>' + issueRows + "</tbody></table></div>";
+    }
+  }
+
+  $("fillCleaningSample").addEventListener("click", function(){
+    $("cleanInput").value =
+      "1. 3. 1　覆铜板厚度与阻抗要求\n" +
+      "本文件适用于厚度为0 · 05 mm、6 · 4 mm的单面或双面覆铜板，差分阻抗 100 Ω ± 10%，镀金层厚度不小于 0.05 um，耐热温度 260 °C。\n" +
+      "应符合 GB/T 4721一2021 中6，2的规定及 GB/ T 18373、IPC-TM-650 要求。\n" +
+      "目录项 3.6 孔壁铜厚 ............ 18\n- 12 -\n" +
+      "imped-\nance control for high speed PCB\n\n" +
+      "项目        要求        试验方法\n" +
+      "镀层厚度    ≥0.8 um     GB/T 4677\n" +
+      "附着力      无脱落      IPC-TM-650\n";
+  });
+
+  $("runTextCleaning").addEventListener("click", async function(){
+    var txt = $("cleanInput").value;
+    if (!txt.trim()) {
+      setNotice("warn", "请先输入或点击「填入 PCB 脏文本示例」后再执行试清洗。", "");
+      return;
+    }
+    $("runTextCleaning").disabled = true;
+    setNotice("", "正在运行输入数据清理管线试清洗…", "");
+    try {
+      var res = await request("/api/admin/cleaning/preview", "POST", {
+        text: txt,
+        profile: $("cleanProfile").value,
+        disable_stages: getDisabledStages()
+      });
+      renderCleaningSummary(res);
+      setNotice("ok", "文本试清洗完成（只读）。", "决策：" + res.decision);
+    } catch (err) {
+      setNotice("err", err.message, err.status ? ("HTTP " + err.status) : "");
+    } finally {
+      $("runTextCleaning").disabled = false;
+    }
+  });
+
+  $("runDirCleaning").addEventListener("click", async function(){
+    $("runDirCleaning").disabled = true;
+    setNotice("", "正在对服务端 DATA_DIR 执行全量只读语料体检…", "");
+    try {
+      var res = await request("/api/admin/cleaning/preview", "POST", {
+        text: null,
+        profile: $("cleanProfile").value,
+        disable_stages: getDisabledStages()
+      });
+      renderCleaningSummary(res);
+      setNotice("ok", "DATA_DIR 语料只读体检完成。", "共扫描 " + ((res.totals || {}).scanned_files || 0) + " 份");
+    } catch (err) {
+      setNotice("err", err.message, err.status ? ("HTTP " + err.status) : "");
+    } finally {
+      $("runDirCleaning").disabled = false;
+    }
+  });
+
+  /* ---------- 存储清理与回收 (/api/admin/cleanup*) ---------- */
+  function getCleanupPayload(dryRun){
+    var targets = Array.prototype.slice.call(document.querySelectorAll("#cleanupTargets input:checked"))
+      .map(function(el){ return el.value; });
+    return {
+      dry_run: dryRun,
+      targets: targets.length ? targets : null,
+      keep_snapshots: Math.max(0, Math.min(100, parseInt($("keepSnapshots").value, 10) || 2)),
+      keep_previous: Boolean($("keepPrevious").checked),
+      clear_stale_pending: Boolean($("clearStalePending").checked),
+      vacuum_sqlite: Boolean($("vacuumSqlite").checked)
+    };
+  }
+
+  function renderCleanupReport(res){
+    $("cleanupResult").textContent = JSON.stringify(res, null, 2);
+    var t = res.totals || {};
+    var prot = res.protected || {};
+    var cats = res.categories || {};
+    var rows = Object.keys(cats).map(function(k){
+      var c = cats[k] || {};
+      var note = c.skipped ? ("跳过: " + c.skipped) : (c.error ? ("错误: " + c.error) : "正常");
+      return "<tr><td style='font-family:var(--mono)'>" + esc(k) + "</td><td>" + esc(c.candidates || 0) +
+        "</td><td>" + esc(c.deleted || 0) + "</td><td>" + fmtBytes(c.reclaimed_bytes || 0) +
+        "</td><td>" + esc(note) + "</td></tr>";
+    }).join("");
+    $("cleanupVisual").innerHTML =
+      '<div class="check-grid">' +
+        '<span class="pill ' + (res.dry_run ? "accent" : "ok") + '">' + (res.dry_run ? "只读预览 (Dry-Run)" : "已执行真实清理") + "</span>" +
+        '<span class="pill">受保护 active：' + esc(prot.active_revision || "legacy") + "</span>" +
+        '<span class="pill">受保护 previous：' + esc(prot.previous_revision || "无") + "</span>" +
+        '<span class="pill warn">候选条目：' + esc(t.candidates || 0) + "</span>" +
+        '<span class="pill ok">已清理 / 可回收：' + esc(t.deleted || 0) + " 项 · " + fmtBytes(t.reclaimed_bytes || 0) + "</span>" +
+        '<span class="pill">耗时：' + esc(res.elapsed_ms || 0) + " ms</span>" +
+      "</div>" +
+      '<div class="table-wrap"><table><thead><tr><th>清理目标</th><th>候选数</th><th>已删除</th><th>回收空间</th><th>说明</th></tr></thead><tbody>' + rows + "</tbody></table></div>";
+  }
+
+  $("selectAllTargets").addEventListener("click", function(){
+    Array.prototype.forEach.call(document.querySelectorAll("#cleanupTargets input"), function(el){ el.checked = true; });
+  });
+  $("selectSafeTargets").addEventListener("click", function(){
+    var safe = { caches: 1, sessions: 1, logs: 1 };
+    Array.prototype.forEach.call(document.querySelectorAll("#cleanupTargets input"), function(el){ el.checked = Boolean(safe[el.value]); });
+  });
+
+  $("cleanupPreview").addEventListener("click", async function(){
+    $("cleanupConfirmBar").classList.remove("show");
+    $("cleanupPreview").disabled = true;
+    setNotice("", "正在扫描可清理项（Dry-Run）…", "");
+    try {
+      var payload = getCleanupPayload(true);
+      var allChecked = document.querySelectorAll("#cleanupTargets input:checked").length === 9 &&
+        payload.keep_snapshots === 2 && payload.keep_previous && !payload.clear_stale_pending && payload.vacuum_sqlite;
+      var res = allChecked
+        ? await request("/api/admin/cleanup/preview", "GET")
+        : await request("/api/admin/cleanup", "POST", payload);
+      renderCleanupReport(res);
+      setNotice("ok", "清理预览完成。", "可回收 " + fmtBytes((res.totals || {}).reclaimed_bytes || 0));
+    } catch (err) {
+      setNotice("err", err.message, err.status ? ("HTTP " + err.status) : "");
+    } finally {
+      $("cleanupPreview").disabled = false;
+    }
+  });
+
+  $("cleanupExecute").addEventListener("click", function(){
+    if (!document.querySelectorAll("#cleanupTargets input:checked").length) {
+      setNotice("warn", "请至少勾选一个清理目标。", "");
+      return;
+    }
+    $("cleanupConfirmBar").classList.add("show");
+  });
+  $("cleanupCancelConfirm").addEventListener("click", function(){
+    $("cleanupConfirmBar").classList.remove("show");
+  });
+  $("cleanupDoExecute").addEventListener("click", async function(){
+    $("cleanupConfirmBar").classList.remove("show");
+    $("cleanupExecute").disabled = true;
+    setNotice("", "正在执行存储清理…", "");
+    try {
+      var res = await request("/api/admin/cleanup", "POST", getCleanupPayload(false));
+      renderCleanupReport(res);
+      setNotice("ok", "存储清理已完成。", "回收 " + fmtBytes((res.totals || {}).reclaimed_bytes || 0));
+      await refresh(true);
+    } catch (err) {
+      setNotice("err", err.message, err.status ? ("HTTP " + err.status) : "");
+    } finally {
+      $("cleanupExecute").disabled = false;
+    }
+  });
+
+  /* ---------- 图谱证据定位 (/api/graph/neighbors) ---------- */
+  async function queryGraph(entityName){
+    var q = (entityName != null ? entityName : $("entity").value).trim();
+    $("entity").value = q;
+    if (!q) {
+      setNotice("warn", "请输入要查询的图谱实体名称。", "");
+      return;
+    }
+    $("graphBtn").disabled = true;
+    setNotice("", "正在查询实体「" + q + "」的图谱邻域与原文依据…", "");
+    try {
+      var res = await request("/api/graph/neighbors?entity=" + encodeURIComponent(q), "GET");
+      $("graphResult").textContent = JSON.stringify(res, null, 2);
+      if (!res.found) {
+        var deg = (res.degraded || []).length ? ("（降级原因：" + res.degraded.join(", ") + "）") : "";
+        $("graphVisual").innerHTML = '<div class="empty-box">未在当前权限可见的图谱中找到实体「' + esc(q) + '」' + esc(deg) + "</div>";
+        setNotice("warn", "未命中该图谱实体。", "");
+        return;
+      }
+      var rels = Array.isArray(res.relations) ? res.relations : [];
+      var header =
+        '<div class="check-grid">' +
+          '<span class="pill accent">实体：' + esc(res.entity) + "</span>" +
+          (res.node_type ? '<span class="pill">类型：' + esc(res.node_type) + "</span>" : "") +
+          '<span class="pill">度数：' + esc(res.degree || 0) + "</span>" +
+          '<span class="pill ok">关系边：' + rels.length + "</span>" +
+        "</div>" +
+        (res.description ? '<p class="card-desc">' + esc(res.description) + "</p>" : "");
+      var cards = rels.length
+        ? rels.map(function(r){
+            var srcs = Array.isArray(r.sources) ? r.sources : [];
+            return '<div class="rel-card">' +
+              '<div class="rel-triple"><span>' + esc(r.source) + '</span><span class="rel-edge">' + esc(r.relation) + '</span><span>' + esc(r.target) + '</span>' +
+                (r.weight ? '<span class="pill" style="margin-left:auto">w=' + Number(r.weight).toFixed(2) + "</span>" : "") +
+              "</div>" +
+              (r.relation_description ? '<div class="rel-ev">' + esc(r.relation_description) + "</div>" : "") +
+              (r.evidence ? '<div class="rel-ev" style="border-left:2px solid var(--accent);padding-left:8px">' + esc(r.evidence) + "</div>" : "") +
+              '<div class="rel-src">' + srcs.map(function(s){
+                return '<span class="pill">' + esc(s.source_path || s.doc_id || "未知来源") + (s.chunk_id ? " #" + esc(String(s.chunk_id).slice(0, 8)) : "") + "</span>";
+              }).join("") + "</div>" +
+            "</div>";
+          }).join("")
+        : '<div class="empty-box">该实体暂无已授权的关联关系边。</div>';
+      $("graphVisual").innerHTML = header + cards;
+      setNotice("ok", "图谱邻域加载完成。", rels.length + " 条关系");
+    } catch (err) {
+      setNotice("err", err.message, err.status ? ("HTTP " + err.status) : "");
+    } finally {
+      $("graphBtn").disabled = false;
+    }
+  }
+
+  $("graphForm").addEventListener("submit", function(e){ e.preventDefault(); queryGraph(); });
+  Array.prototype.forEach.call(document.querySelectorAll(".graph-sample"), function(btn){
+    btn.addEventListener("click", function(){ queryGraph(btn.getAttribute("data-entity")); });
+  });
+
+  /* ---------- 顶栏与基础交互 ---------- */
+  $("tokenForm").addEventListener("submit", function(e){ e.preventDefault(); refresh(false, false); });
+  $("btnDeepProbe").addEventListener("click", function(){ refresh(false, true); });
+  $("autoRefreshSelect").addEventListener("change", function(){
+    if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; }
+    var sec = parseInt($("autoRefreshSelect").value, 10) || 0;
+    if (sec > 0) {
+      autoRefreshTimer = setInterval(function(){ refresh(true, false); }, sec * 1000);
+    }
+  });
+  Array.prototype.forEach.call(document.querySelectorAll(".trace-filter"), function(btn){
+    btn.addEventListener("click", function(){
+      traceFilterMode = btn.getAttribute("data-mode") || "all";
+      Array.prototype.forEach.call(document.querySelectorAll(".trace-filter"), function(b){
+        b.style.borderColor = (b === btn) ? "var(--accent)" : "";
+        b.style.color = (b === btn) ? "var(--accent)" : "";
+      });
+      refreshTraces();
+    });
+  });
+  $("clearToken").addEventListener("click", function(){
+    $("token").value = "";
+    localStorage.removeItem(TOKEN_KEY);
+    scheduleJobPoll(false);
+    if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; $("autoRefreshSelect").value = "0"; }
+    setNotice("", "已清除本机保存的 Token。", "");
+  });
+  $("refreshMetrics").addEventListener("click", refreshMetrics);
+  $("docSearch").addEventListener("input", renderDocsTable);
+  $("docStatusFilter").addEventListener("change", renderDocsTable);
+  $("previous").addEventListener("click", function(){
+    if (offset === 0) return;
+    offset = Math.max(0, offset - pageLimit);
+    refresh(false);
+  });
+  $("next").addEventListener("click", function(){
+    if (offset + pageLimit >= total) return;
+    offset += pageLimit;
+    refresh(false);
+  });
+  $("retry").addEventListener("click", async function(){
+    $("retry").disabled = true;
+    setNotice("", "正在提交断点重试任务…", "");
+    try {
+      await request("/api/admin/retry", "POST");
+      setNotice("ok", "重试任务已启动，正在自动轮询进度…", "");
+      await refresh(true);
+    } catch (error) {
+      setNotice("err", error.message, error.status ? ("HTTP " + error.status) : "");
+      $("retry").disabled = false;
+    }
+  });
+
+  /* ---------- 启动初始化（自动同步共享 Token） ---------- */
+  var savedToken = localStorage.getItem(TOKEN_KEY) || "";
+  if (savedToken) {
+    $("token").value = savedToken;
+    refresh(false);
+  } else {
+    refreshMetrics();
+  }
+})();
 </script>
+</body>
 </html>

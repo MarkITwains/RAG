@@ -9,14 +9,21 @@ from urllib.parse import urlsplit
 PROFILE_KEY = "pcb_rag_embedding"
 
 
-def resolve_embedding_provider(setting: str, api_base: str) -> str:
+def resolve_embedding_provider(setting: str, api_base: str, model: str = "") -> str:
     provider = setting.strip().lower()
-    if provider not in {"auto", "openai", "nvidia"}:
-        raise ValueError("EMBED_API_PROVIDER must be auto, openai, or nvidia")
+    if provider not in {"auto", "openai", "nvidia", "voyage_context", "jina"}:
+        raise ValueError("EMBED_API_PROVIDER must be auto, openai, nvidia, voyage_context, or jina")
     if provider != "auto":
         return provider
     host = (urlsplit(api_base).hostname or "").lower()
-    return "nvidia" if host in {"integrate.api.nvidia.com", "ai.api.nvidia.com"} else "openai"
+    low_model = (model or "").strip().lower()
+    if host in {"integrate.api.nvidia.com", "ai.api.nvidia.com"}:
+        return "nvidia"
+    if host == "api.voyageai.com" and low_model.startswith("voyage-context"):
+        return "voyage_context"
+    if host == "api.jina.ai" and low_model.startswith("jina-embeddings-v4"):
+        return "jina"
+    return "openai"
 
 
 def embedding_profile(*, provider: str, api_base: str, model: str, dimension: int, truncate: str = "END",
@@ -31,6 +38,10 @@ def embedding_profile(*, provider: str, api_base: str, model: str, dimension: in
     }
     if provider == "nvidia":
         profile.update(query_input_type="query", document_input_type="passage", truncate=truncate)
+    elif provider == "voyage_context":
+        profile.update(query_input_type="query", document_input_type="document", contextualized=True)
+    elif provider == "jina":
+        profile.update(query_task="retrieval.query", document_task="retrieval.passage", late_chunking=True)
     return profile
 
 

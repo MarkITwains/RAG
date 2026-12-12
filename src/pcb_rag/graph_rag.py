@@ -1777,7 +1777,7 @@ def expand_nodes_with_graph(
                 "graph_anchor": anchor,
                 "entities": [anchor],
                 # 标记为「图证据」：调用方据此给它单独配额，避免它凭相对分数
-                # 挤占真实检索结果的 top-k 名额（见 dify_external_api Step 7）
+                # 挤占真实检索结果的 top-k 名额（见 api_server / retrieval 共享管道）
                 "graph_evidence": True,
                 **_aggregate_acl_metadata(),
             },

@@ -108,15 +108,51 @@ def generate_answer_with_history(query, retrieved_docs, chat_history, llm=None):
     bundle = request.evidence
     with request_scope(float(os.getenv("RAG_REQUEST_TIMEOUT", "120"))):
         if bundle.entries:
-            response = run_stage("generation", model_complete, llm, request.prompt)
+            response = run_stage(
+                "generation",
+                model_complete,
+                llm,
+                request.prompt,
+                system_prompt=request.system_prompt,
+                user_prompt=request.user_prompt,
+            )
             answer = str(getattr(response, "text", response))
         else:
             answer = "根据提供的文档无法回答该问题，未找到预算内可用的相关证据。"
+    from pcb_rag.citation_verify import apply_citation_guard
+    from pcb_rag.config import env_bool
+
+    verify_citations = env_bool("CITATION_VERIFY_ENABLED", True)
+    auto_repair = env_bool("CITATION_AUTO_REPAIR", True)
+    rewrite_contradictions = env_bool("CITATION_REWRITE_CONTRADICTIONS", False)
+    verify_llm = llm if (verify_citations and env_bool("CITATION_VERIFY_LLM", False)) else None
+    guard_info: dict = {"repaired_citations": [], "contradiction_rewritten": False, "summary": {}}
+    if CITATION_ENABLED and verify_citations and bundle.entries:
+        guard = apply_citation_guard(
+            answer,
+            bundle.entries,
+            llm=llm,
+            verify_llm=verify_llm,
+            auto_repair=auto_repair,
+            rewrite_contradictions=rewrite_contradictions,
+        )
+        answer = guard["answer"]
+        guard_info = {
+            "repaired_citations": guard["repaired_citations"],
+            "contradiction_rewritten": guard["contradiction_rewritten"],
+            "summary": guard["report"]["summary"],
+        }
+        citations = bundle.citations(answer, verify=True, llm=verify_llm)
+    else:
+        citations = bundle.citations(answer) if CITATION_ENABLED else []
     return {
         "answer": answer,
         "evidence_bundle": bundle,
-        "citations": bundle.citations(answer) if CITATION_ENABLED else [],
+        "citations": citations,
         "invalid_citations": bundle.invalid_citations(answer),
+        "citation_repairs": guard_info["repaired_citations"],
+        "citation_verification": guard_info["summary"],
+        "contradiction_rewritten": guard_info["contradiction_rewritten"],
         "sources": [row["source_path"] for row in bundle.sources],
         "context_info": {
             "doc_count": len(bundle.entries),

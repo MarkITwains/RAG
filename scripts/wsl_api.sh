@@ -27,7 +27,7 @@ require_python() {
 case "${1:-start}" in
   run)
     require_python
-    exec "$PYTHON" -m uvicorn pcb_rag.dify_external_api:app \
+    exec "$PYTHON" -m uvicorn pcb_rag.api_server:app \
       --host "${API_HOST:-127.0.0.1}" --port "${API_PORT:-8000}" --loop asyncio
     ;;
   start)

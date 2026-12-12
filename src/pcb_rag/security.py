@@ -3,7 +3,7 @@
 背景
 ----
 知识库里同时存在公开标准（GB/T、SJ/T 等）与厂商私有资料（IPC-2581C、供应商规范等），
-Dify / HTTP 接口对外暴露时必须保证「不同租户只能看到自己的资料」。
+HTTP API / MCP 对外暴露时必须保证「不同租户只能看到自己的资料」。
 
 本模块提供三层防护：
 
@@ -87,7 +87,7 @@ ACL_ADMIN_ROLES = {
     if r.strip()
 }
 
-# 请求头名称（Dify / 网关注入）
+# 请求头名称（反向代理 / API 网关注入）
 ACL_HEADER_USER = os.getenv("ACL_HEADER_USER", "X-User-Id").strip()
 ACL_HEADER_TENANT = os.getenv("ACL_HEADER_TENANT", "X-Tenant-Id").strip()
 ACL_HEADER_ROLES = os.getenv("ACL_HEADER_ROLES", "X-User-Roles").strip()

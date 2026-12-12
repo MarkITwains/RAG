@@ -400,6 +400,99 @@ class RerankControl:
                 for row in db.execute("SELECT * FROM requests WHERE scope=? ORDER BY started_at", (self.scope,))
             ]
 
+    def prune_history(
+        self,
+        *,
+        retention_days: float = 30.0,
+        keep_active_scope: bool = True,
+        vacuum: bool = True,
+        dry_run: bool = False,
+        current_time: float | None = None,
+    ) -> dict:
+        """回收已过期且已结算的历史 rerank 请求记录与空历史 scope（绝不破坏当前活跃预算统计）。"""
+        now = time.time() if current_time is None else float(current_time)
+        cutoff_ts = now - max(0.0, float(retention_days)) * 86400.0
+        cutoff_iso = datetime.fromtimestamp(cutoff_ts, tz=timezone.utc).isoformat()
+        if not dry_run:
+            self._reap_expired_reservations(current_time=now)
+        size_before = self.path.stat().st_size if self.path.is_file() else 0
+        with self.connect() as db:
+            if keep_active_scope:
+                req_rows = db.execute(
+                    "SELECT COUNT(*) FROM requests WHERE scope != ? "
+                    "AND status NOT IN ('reserved','queued','in_flight') "
+                    "AND COALESCE(finished_at, started_at) < ?",
+                    (self.scope, cutoff_iso),
+                ).fetchone()[0]
+                old_scopes = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT scope FROM budgets WHERE scope != ? AND updated_at < ?",
+                        (self.scope, cutoff_iso),
+                    ).fetchall()
+                ]
+            else:
+                req_rows = db.execute(
+                    "SELECT COUNT(*) FROM requests WHERE status NOT IN ('reserved','queued','in_flight') "
+                    "AND COALESCE(finished_at, started_at) < ?",
+                    (cutoff_iso,),
+                ).fetchone()[0]
+                old_scopes = [
+                    r[0]
+                    for r in db.execute(
+                        "SELECT scope FROM budgets WHERE updated_at < ?",
+                        (cutoff_iso,),
+                    ).fetchall()
+                ]
+            expired_rate_limits = db.execute(
+                "SELECT COUNT(*) FROM rate_limits WHERE next_at < ?",
+                (now - 3600.0,),
+            ).fetchone()[0]
+            pruned_scopes = 0
+            if not dry_run:
+                if req_rows:
+                    if keep_active_scope:
+                        db.execute(
+                            "DELETE FROM requests WHERE scope != ? "
+                            "AND status NOT IN ('reserved','queued','in_flight') "
+                            "AND COALESCE(finished_at, started_at) < ?",
+                            (self.scope, cutoff_iso),
+                        )
+                    else:
+                        db.execute(
+                            "DELETE FROM requests WHERE status NOT IN ('reserved','queued','in_flight') "
+                            "AND COALESCE(finished_at, started_at) < ?",
+                            (cutoff_iso,),
+                        )
+                for scope_name in old_scopes:
+                    remaining = db.execute(
+                        "SELECT COUNT(*) FROM requests WHERE scope=?",
+                        (scope_name,),
+                    ).fetchone()[0]
+                    if remaining == 0:
+                        db.execute("DELETE FROM budgets WHERE scope=?", (scope_name,))
+                        pruned_scopes += 1
+                if expired_rate_limits:
+                    db.execute("DELETE FROM rate_limits WHERE next_at < ?", (now - 3600.0,))
+            else:
+                pruned_scopes = len(old_scopes)
+        reclaimed = 0
+        if vacuum and not dry_run and (req_rows or pruned_scopes or expired_rate_limits):
+            db_conn = sqlite3.connect(self.path, timeout=30)
+            try:
+                db_conn.execute("VACUUM")
+            finally:
+                db_conn.close()
+            size_after = self.path.stat().st_size if self.path.is_file() else 0
+            reclaimed = max(0, size_before - size_after)
+        return {
+            "dry_run": dry_run,
+            "pruned_requests": int(req_rows),
+            "pruned_scopes": int(pruned_scopes),
+            "pruned_rate_limits": int(expired_rate_limits),
+            "reclaimed_bytes": reclaimed,
+        }
+
 
 def provider_identity(url: str, key: str) -> str:
     return hashlib.sha256((url.rstrip("/") + "\0" + key).encode()).hexdigest()

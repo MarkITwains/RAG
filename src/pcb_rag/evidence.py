@@ -38,21 +38,49 @@ class EvidenceBundle:
             result.append(item)
         return result
 
-    def citations(self, answer: str) -> list[dict[str, Any]]:
+    def citations(self, answer: str, *, verify: bool = False, llm: Any = None) -> list[dict[str, Any]]:
         ids = {int(value) for value in re.findall(r"\[(\d+)\]", answer)}
-        return [
-            dict(
+        verification = None
+        if verify and ids:
+            from pcb_rag.citation_verify import verify_answer_citations
+
+            verification = verify_answer_citations(answer, self.entries, llm=llm)["by_citation"]
+        results: list[dict[str, Any]] = []
+        for entry in self.sources:
+            idx = entry["index"]
+            if idx not in ids:
+                continue
+            item = dict(
                 entry,
                 source=entry["source_path"],
-                matched_text=f"[{entry['index']}]",
+                matched_text=f"[{idx}]",
                 citation_valid=True,
                 support_status="unverified",
                 # Kept for older clients; a valid number does not prove support.
                 confidence="unverified",
             )
-            for entry in self.sources
-            if entry["index"] in ids
-        ]
+            if verification is not None and idx in verification:
+                info = verification[idx]
+                item["support_status"] = info["support_status"]
+                item["confidence"] = info["confidence"]
+                item["claim_checks"] = info["claim_checks"]
+                if info["suggested_citation_ids"]:
+                    item["suggested_citation_ids"] = info["suggested_citation_ids"]
+            results.append(item)
+        return results
+
+    def verify_citations(self, answer: str, *, llm: Any = None) -> dict[str, Any]:
+        """运行句级引用支撑校验，返回声明明细、汇总指标与 CiteFix 纠偏建议。"""
+        from pcb_rag.citation_verify import verify_answer_citations
+
+        report = verify_answer_citations(answer, self.entries, llm=llm)
+        return {
+            "claims": report["claims"],
+            "citations": self.citations(answer, verify=True, llm=llm),
+            "invalid_citations": self.invalid_citations(answer),
+            "repair_suggestions": report["repair_suggestions"],
+            "summary": report["summary"],
+        }
 
     def invalid_citations(self, answer: str) -> list[int]:
         ids = {int(value) for value in re.findall(r"\[(\d+)\]", answer)}
@@ -198,6 +226,34 @@ def build_legacy_evidence_bundle(items, *, max_docs: int, max_chars: int, demote
 class GenerationRequest:
     prompt: str
     evidence: EvidenceBundle
+    system_prompt: str = ""
+    user_prompt: str = ""
+
+
+_CACHE_SPLIT_MARKERS = (
+    "\n对话历史",
+    "\n参考文档",
+    "\n【事实摘要】",
+    "\n【原文证据】",
+    "\n用户问题",
+)
+
+
+def split_prompt_for_cache(prompt: str) -> tuple[str, str]:
+    """将完整 Prompt 拆为「稳定静态前缀（System）+ 动态上下文/问题（User）」。
+
+    静态系统指令与引用规范保持逐字节稳定，使支持 Prefix Caching 的 API
+    （DeepSeek / Qwen / OpenAI / Anthropic / Gemini）可直接命中 KV 缓存。
+    """
+    text = prompt or ""
+    cut = -1
+    for marker in _CACHE_SPLIT_MARKERS:
+        pos = text.find(marker)
+        if pos > 0 and (cut < 0 or pos < cut):
+            cut = pos
+    if cut <= 0:
+        return "", text
+    return text[:cut].strip(), text[cut:].strip()
 
 
 def build_generation_request(
@@ -253,4 +309,5 @@ def build_generation_request(
         output_reserve=output_reserve,
         request_tokens=count(prompt) + output_reserve,
     )
-    return GenerationRequest(prompt, EvidenceBundle(bundle.context, bundle.entries, stats))
+    sys_prompt, usr_prompt = split_prompt_for_cache(prompt)
+    return GenerationRequest(prompt, EvidenceBundle(bundle.context, bundle.entries, stats), sys_prompt, usr_prompt)

@@ -111,5 +111,5 @@ cat <<'EOF'
   1. 将授权文档放入 data/clear_docs/
   2. 执行 bash scripts/run_ingest.sh
   3. 执行 bash scripts/run_query.sh
-  4. 如需 Dify API，执行 bash scripts/serve_api.sh
+  4. 启动独立 HTTP API 与 Web 界面，执行 bash scripts/serve_api.sh（或 pcb-rag-api）
 EOF

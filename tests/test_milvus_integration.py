@@ -24,7 +24,7 @@ def test_real_ingestion_recovery_graph_indexes_and_collection_switch(tmp_path, m
     from llama_index.core.bridge.pydantic import PrivateAttr
     from llama_index.vector_stores.milvus import MilvusVectorStore
     from pymilvus import MilvusClient
-    from pcb_rag import ingest, query, retrieval, dify_external_api as api
+    from pcb_rag import ingest, query, retrieval, api_server as api
     from pcb_rag.graph_rag import KnowledgeGraph
     from pcb_rag.migrate import activate_migration, migration_report
     from pcb_rag.retrieval import PipelineConfig, RetrievalPipeline, read_nodes

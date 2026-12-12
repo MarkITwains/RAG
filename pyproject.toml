@@ -5,9 +5,15 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "pcb-rag"
 version = "0.1.0"
-description = "PCB domain retrieval-augmented generation system with Milvus, Ollama, rerank, and Dify integration."
+description = "PCB domain retrieval-augmented generation system with Milvus, rerank, Web UI, MCP, and observability."
 readme = "README.md"
 requires-python = ">=3.10"
+
+[project.scripts]
+pcb-rag-api = "pcb_rag.api_server:main"
+pcb-rag-mcp = "pcb_rag.mcp_server:main"
+pcb-rag-cleanup = "pcb_rag.cleanup:main"
+pcb-rag-clean = "pcb_rag.cleaning.runner:main"
 
 [project.optional-dependencies]
 # The runtime profile covers API models, ingestion, HTTP and Milvus clients.
@@ -84,7 +90,7 @@ select = ["E4", "E7", "E9", "F"]
 # These entry points load the deployment environment before model imports.
 "src/pcb_rag/query.py" = ["E402"]
 "src/pcb_rag/ingest.py" = ["E402"]
-"src/pcb_rag/dify_external_api.py" = ["E402"]
+"src/pcb_rag/api_server.py" = ["E402"]
 
 # ---------------------------------------------------------------------------
 # Pytest —— 单元测试（对应 Go 项目的 go test）

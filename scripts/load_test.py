@@ -5,8 +5,8 @@
 
 用法（通常由 scripts/run_g3_loadtest.sh 编排）::
 
-    .venv/bin/python scripts/load_test.py --endpoint retrieval --concurrency 8 \
-        --total 60 --token "$DIFY_API_TOKEN" --out eval/reports/g3_retrieval_c8.json
+    .venv/bin/python scripts/load_test.py --endpoint retrieve --concurrency 8 \
+        --total 60 --token "$RAG_API_TOKEN" --out eval/reports/g3_retrieve_c8.json
 """
 
 from __future__ import annotations
@@ -38,12 +38,12 @@ def _pctl(vals, p):
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--base-url", default=f"http://127.0.0.1:{os.getenv('API_PORT', '8000')}")
-    ap.add_argument("--endpoint", choices=["retrieval", "ask"], required=True)
+    ap.add_argument("--endpoint", choices=["retrieve", "retrieval", "ask"], required=True)
     ap.add_argument("--concurrency", type=int, default=1)
     ap.add_argument("--total", type=int, default=60)
     ap.add_argument("--dataset", default=str(ROOT / "eval/datasets/regression_v1.json"))
     ap.add_argument("--sample", type=int, default=30, help="从冻结集抽 N 题（固定种子）")
-    ap.add_argument("--token", default=os.getenv("DIFY_API_TOKEN", ""))
+    ap.add_argument("--token", default=os.getenv("RAG_API_TOKEN") or os.getenv("DIFY_API_TOKEN", ""))
     ap.add_argument("--warmup", type=int, default=1)
     ap.add_argument("--reset-metrics", action="store_true")
     ap.add_argument("--top-k", type=int, default=5)
@@ -57,13 +57,14 @@ def main() -> int:
     queries = [r["query"] for r in rows[: args.sample]]
 
     headers = {"Authorization": f"Bearer {args.token}", "Content-Type": "application/json"}
-    if args.endpoint == "retrieval":
-        url = f"{args.base_url}/retrieval"
+    if args.endpoint in ("retrieve", "retrieval"):
+        url = f"{args.base_url}/api/retrieve"
         payloads = [
             {
-                "knowledge_id": "pcb_kb",
                 "query": q,
-                "retrieval_setting": {"top_k": args.top_k, "score_threshold": 0.0, "score_threshold_enabled": False},
+                "top_k": args.top_k,
+                "score_threshold": 0.0,
+                "score_threshold_enabled": False,
             }
             for q in queries
         ]

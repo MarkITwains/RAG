@@ -31,12 +31,13 @@ wsl -d pure2404 -- bash /mnt/d/myProject/rag_v1-main/rag_v1/scripts/wsl_api.sh s
 
 Windows 访问地址：
 
-- 健康检查：`http://localhost:8000/health`
+- 健康检查与探针：`http://localhost:8000/health`、`/health/live`、`/health/ready`
+- 运维状态监控台：`http://localhost:8000/manage`
 - 交互接口文档：`http://localhost:8000/docs`
+- 独立检索接口：`POST http://localhost:8000/api/retrieve`
 - 完整问答：`POST http://localhost:8000/api/ask`
-- Dify 外部知识库：`POST http://localhost:8000/retrieval`
 
-业务接口使用 `.env` 内的 `DIFY_API_TOKEN` 作为 Bearer Token。不要把密钥写进仓库或命令历史。
+业务接口使用 `.env` 内的 `RAG_API_TOKEN`（兼容过渡 `DIFY_API_TOKEN`）作为 Bearer Token。不要把密钥写进仓库或命令历史。
 
 ## 状态、日志与停止
 

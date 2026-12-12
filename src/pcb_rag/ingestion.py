@@ -111,6 +111,7 @@ def run_ingestion(
         directory.mkdir(parents=True, exist_ok=True)
         chunk_path, graph_path = directory / "chunks.jsonl", directory / "graph.json"
         lexical_path, semantic_path = directory / "lexical.jsonl", directory / "graph.vectors.json"
+        toc_tree_path = directory / "toc_tree.json"
         previous_nodes = (
             read_nodes(active["artifacts"]["chunks"])
             if same_collection and active.get("artifacts", {}).get("chunks")
@@ -168,11 +169,18 @@ def run_ingestion(
 
         def lexical_stage():
             from pcb_rag.retrieval import build_lexical
+            from pcb_rag.toc_tree import build_toc_tree_from_nodes
 
             built = build_lexical(all_children)
             if len(built.docs) != len(all_children):
                 raise ValueError("lexical/source count mismatch")
-            return {"path": write_nodes(lexical_path, all_children), "count": len(built.docs)}
+            toc = build_toc_tree_from_nodes(all_children, revision=revision)
+            toc.save(toc_tree_path)
+            return {
+                "path": write_nodes(lexical_path, all_children),
+                "toc_tree_path": str(toc_tree_path.resolve()),
+                "count": len(built.docs),
+            }
 
         store.stage("lexical", lexical_stage)
 
@@ -219,6 +227,8 @@ def run_ingestion(
 
         store.stage("graph", graph_stage)
         artifacts = {"chunks": str(chunk_path.resolve()), "lexical": str(lexical_path.resolve())}
+        if toc_tree_path.is_file():
+            artifacts["toc_tree"] = str(toc_tree_path.resolve())
         if graph_build:
             artifacts["graph"] = str(graph_path.resolve())
         if graph_build and graph_vectors:

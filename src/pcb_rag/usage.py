@@ -8,6 +8,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from typing import Any
 
 from pcb_rag.context_budget import estimate_tokens
 from pcb_rag.rerank_control import extract_usage
@@ -88,16 +89,38 @@ def reserve_usage(stage, texts, model=""):
     return ticket
 
 
+def _extract_cached_tokens(raw: Any) -> int | None:
+    """从各主流供应商（OpenAI/DeepSeek/Qwen/Anthropic/Gemini）usage 中提取 Prefix Cache 命中 token 数。"""
+    if not isinstance(raw, dict):
+        return None
+    usage = raw.get("usage") if isinstance(raw.get("usage"), dict) else raw
+    if not isinstance(usage, dict):
+        return None
+    for key in ("prompt_cache_hit_tokens", "cache_read_input_tokens", "cached_content_token_count"):
+        val = usage.get(key)
+        if isinstance(val, int) and val >= 0:
+            return val
+    details = usage.get("prompt_tokens_details") or usage.get("input_tokens_details")
+    if isinstance(details, dict):
+        val = details.get("cached_tokens")
+        if isinstance(val, int) and val >= 0:
+            return val
+    return None
+
+
 def finish_usage(ticket, response=None, *, error=False):
     raw = getattr(response, "raw", None) or response
     if hasattr(raw, "model_dump"):
         raw = raw.model_dump()
     if isinstance(raw, dict):
         tokens, source, usage = extract_usage(raw)
+        cached = _extract_cached_tokens(raw)
     else:
         tokens, source, usage = None, "unavailable", {}
+        cached = None
     ticket.update(
         actual_tokens=tokens,
+        cached_tokens=cached,
         usage_kind="actual" if tokens is not None else "estimated",
         usage_source=source,
         usage=usage,
@@ -107,14 +130,34 @@ def finish_usage(ticket, response=None, *, error=False):
     return ticket
 
 
-def model_complete(llm, prompt, **kwargs):
+def model_complete(llm, prompt, *, system_prompt: str = "", user_prompt: str = "", **kwargs):
     kwargs = _call_options(llm, prompt, kwargs)
     ticket = reserve_usage("llm", [prompt], str(getattr(llm, "model", "")))
+    use_cache_split = (
+        bool(system_prompt)
+        and bool(user_prompt)
+        and os.getenv("PROMPT_CACHE_SPLIT", "0").strip().lower() not in {"", "0", "false", "no", "off"}
+        and callable(getattr(llm, "chat", None))
+    )
 
     def invoke():
         ticket["status"] = "in_flight"
         try:
-            response = llm.complete(prompt, **kwargs)
+            if use_cache_split:
+                from llama_index.core.llms import ChatMessage, MessageRole
+
+                messages = [
+                    ChatMessage(role=MessageRole.SYSTEM, content=system_prompt),
+                    ChatMessage(role=MessageRole.USER, content=user_prompt),
+                ]
+                chat_resp = llm.chat(messages, **kwargs)
+                msg = getattr(chat_resp, "message", None)
+                text = getattr(msg, "content", None) if msg is not None else None
+                if text is not None and not hasattr(chat_resp, "text"):
+                    chat_resp.text = text
+                response = chat_resp
+            else:
+                response = llm.complete(prompt, **kwargs)
         except BaseException:
             finish_usage(ticket, error=True)
             raise
